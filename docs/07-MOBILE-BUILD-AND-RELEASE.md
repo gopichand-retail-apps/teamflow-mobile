@@ -1,0 +1,9 @@
+# Mobile build and release
+
+Local builds use Expo Continuous Native Generation. Generate the native directories from the pinned npm lock, app config and platform tools. Windows Android uses the Gradle wrapper, JDK 17, SDK 37, NDK 27.1.12297006 and CMake 3.31.6. The [Windows Gradle init script](../tools/windows-cmake.init.gradle) selects the tested CMake version and bounds generated object paths. [Commands](../README.md)
+
+Development Android uses the debug application ID `com.localportfolio.teamflow.dev`, version 0.1.0, code 1. The iOS development bundle uses the same identifier. Permanent namespaces and signing remain owner decisions. The app's local HTTP client is gated to a development JavaScript bundle. A distribution build needs an approved application ID, owner-controlled signing and a working authenticated HTTPS endpoint. [Artifact and install evidence](RELEASE-EVIDENCE.md)
+
+Stop TeamFlow API and Metro with Ctrl+C in their owning terminals. Remove only the two TeamFlow ADB reverse rules on the verified emulator. `tools/local-db.ps1 -PgBin <path> -Stop` performs a fast PostgreSQL stop for the dedicated cluster. Preserve `.local/postgres` and its connection settings to retain local records.
+
+Before keeping meaningful records, use a compatible PostgreSQL `pg_dump` for a format retaining schema and data. Restore into a separate dedicated database and compare membership IDs, counts, shift revisions, receipts and audit links. The [restart witness](06-TEST-AND-ACCEPTANCE.md) verified durability through a full PostgreSQL restart. The [cold restore witness](06-TEST-AND-ACCEPTANCE.md) also verified a physical backup under PostgreSQL 18.7. Retention policy and production recovery targets are pending. If migration fails, capture the error and inspect schema versions and the local log. Preserve the existing data directory for diagnosis and forward repair. [Security](05-SECURITY-AND-PERMISSIONS.md)

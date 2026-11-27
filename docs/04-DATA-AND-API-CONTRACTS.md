@@ -1,0 +1,103 @@
+# Data and API contracts
+
+Runtime schemas live in [contracts.ts](../src/domain/contracts.ts). HTTP dispatch and method-specific scope checks live in [routes.ts](../server/routes.ts). Request bodies are strict JSON with an 8 KiB maximum. Successful responses are HTTP 200. Errors contain `code`, `message`, `correlationId` and optional `fieldErrors`.
+
+| Method and path | Authority | Input and output |
+| --- | --- | --- |
+| GET `/healthz` | Local caller | Current schema readiness |
+| POST `/v1/auth/bootstrap` | One-time local setup code | Business handle/name, location name/IANA zone and new administrator account → session token |
+| POST `/v1/auth/enroll` | One-time enrollment code | Code, display name, handle and password → scoped session token |
+| POST `/v1/auth/sign-in` | Local account credentials | Business handle, account handle and password → session token |
+| POST `/v1/auth/logout` | Bearer session | Empty object → confirmation after revocation |
+| GET `/v1/me`, `/v1/roster` | Live session. Roster requires supervisor or admin. | Identity, visible locations or visible staff roster |
+| POST `/v1/admin/locations`, `/v1/admin/enrollment-codes` | Admin | Name and IANA zone → ID. Location, staff/supervisor role and fresh code → expiry. |
+| POST `/v1/admin/memberships/{id}/locations`, `/revoke` | Admin | Location grant or empty revoke object → confirmation |
+| GET `/v1/shifts?from&to&cursor`, `/v1/shifts/{id}` | Staff or supervisor | UTC range up to 63 days. Results ordered by start and ID, 30 per page. Detail returns one scoped revision. |
+| POST `/v1/shifts` | Scoped supervisor | Staff, location, local start/end and optional offsets → draft revision |
+| POST `/v1/shifts/{id}/draft`, `/publish`, `/cancel` | Scoped supervisor | Expected current revision. Draft edits also supply revised times. Returns the committed revision. |
+
+Protected commands include a UUID `Idempotency-Key`. A seven-day replay rechecks identity and scope, compares the normalized request fingerprint and returns the same receipt. A mismatched fingerprint returns 409. Expired receipts prevent accidental reuse. The native shift form keeps a retry key for the current interaction. Restart drops that client-side key, so reopen the confirmed schedule before starting a new change. Durable offline write replay belongs to a later slice. Sign-in, enrollment, bootstrap and logout use session or one-time-code semantics. An enrollment response loss can be recovered through sign-in with the newly created account.
+
+```mermaid
+erDiagram
+  BUSINESS ||--o{ LOCATION : contains
+  BUSINESS ||--o{ MEMBERSHIP : enrolls
+  MEMBERSHIP ||--o{ LOCATION_GRANT : receives
+  LOCATION ||--o{ LOCATION_GRANT : scopes
+  MEMBERSHIP ||--o{ SESSION : opens
+  LOCATION_GRANT ||--o{ SHIFT : allows
+  SHIFT ||--o{ SHIFT_REVISION : preserves
+  MEMBERSHIP ||--o{ COMMAND_RECEIPT : owns
+  MEMBERSHIP ||--o{ AUDIT_EVENT : creates
+```
+
+Local date/time inputs resolve through the location's IANA zone. Nonexistent times fail. Repeated times require an offset. Stored UTC instants represent half-open intervals, with a 36-hour elapsed duration limit. The zone is captured with the shift. Assignee and location are fixed after creation. To move an assignment, cancel it and create another.
+
+The [baseline migration](../migrations/001_workforce.sql) installs tenant-qualified keys and a partial GiST exclusion rule for published intervals. [Migration 002](../migrations/002_schedule_scope.sql) applies schedule row policies. `changeShift` locks the shift and serializes visible changes per employee. `runCommand` stores the receipt in the same transaction. A failed constraint rolls back the revision and audit. A draft update leaves the published pointer unchanged. Cancellation preserves the prior publication and clears its reservation. Staff see published changes in the refreshed agenda and detail. A notification event stream and device reminders remain future work.
+
+The migrator records each version and applies changes transactionally. Back up the dedicated database before migrating records worth retaining. Forward repair is the default when rolling back would destroy schedule history. [Recovery status](07-MOBILE-BUILD-AND-RELEASE.md)
+
+## Timeclock
+
+| Method and path | Authority | Input and output |
+| --- | --- | --- |
+| GET `/v1/clock` | Staff | Own open entry, 20 recent entries, and 20 recent observations |
+| POST `/v1/time-entries/clock-in` | Staff, granted location | Location, device capture instant and optional unscheduled reason → server receipt |
+| POST `/v1/time-entries/{id}/clock-out` | Staff owning the entry | Location, device capture instant and expected version → closed receipt |
+| POST `/v1/observations` | Staff, granted location | Original captured punch and associated entry or pending operation → original receipt or observation |
+| GET `/v1/clock/review` | Supervisor, granted locations | Up to 30 unreviewed captures, oldest received first |
+| POST `/v1/observations/{id}/decision` | Supervisor in scope | Review reason → immutable decision attached to the capture |
+
+[Migration 003](../migrations/003_timeclock.sql) enforces a partial unique index for open entries and an exclusion constraint for half-open intervals. The PostgreSQL clock determines effective and received time for connected punches. Device capture time is recorded separately. An existing published shift must cover the server instant at the chosen location for a scheduled punch. An unscheduled clock-in requires a reason. Clock-out checks original owner, location, expected version and chronology. The interval retains its original IANA zone and can cross midnight or a DST transition.
+
+```mermaid
+sequenceDiagram
+  actor Staff
+  participant Device as Native Today
+  participant Local as Encrypted SQLite outbox
+  participant API as Clock API
+  participant DB as PostgreSQL
+  Staff->>Device: Confirm clock action
+  Device->>Local: Store capture and operation key
+  alt Connected
+    Device->>API: Send action with operation key
+    API->>DB: Lock subject, commit entry, audit and receipt
+  else Offline or uncertain response
+    Device->>API: Retry original key through observations after reauthentication
+    API->>DB: Recover committed receipt or store review observation
+  end
+  API-->>Device: Confirmed receipt or awaiting review
+```
+
+The request fingerprint represents the normalized punch and is common to online and observation delivery. A replay reauthorizes actor and location. If the online action committed, the observation route returns its original receipt. Otherwise the first valid observation delivery stores the capture for review. A reversed pair, missing dependency, stale entry or overlapping time remains an observation, with an explicit discrepancy. Device times greater than five minutes in the future or older than seven days are flagged. A supervisor acknowledgement preserves original captures and never changes effective hours. Stored review reasons and decisions are append-only.
+
+
+## Timesheets
+
+| Method and path | Authority | Operation |
+| --- | --- | --- |
+| GET `/v1/timesheets` | On-scope member | Up to 30 periods. Administrators see the latest approved revision per period. |
+| GET `/v1/timesheets/{id}` or `/revisions/{revision}` | On-scope member | Frozen UTC intervals and original captures, version, status, review and scoped correction history |
+| POST `/v1/timesheets` | Staff | Submit an ended Monday-start week or resubmit a returned version. Checks open entries and unresolved observations. |
+| POST `/v1/timesheets/{id}/review` | Supervisor for the location | Approve or return a submitted revision with an expected revision and reason |
+| POST `/v1/timesheets/{id}/corrections` | Staff owner or scoped supervisor | Propose a changed interval and reason against a previously decided revision |
+| POST `/v1/timesheets/{id}/corrections/{correctionId}/review` | Scoped supervisor independent of the proposer and employee | Accept into a superseding submission, or return with a reason |
+| POST `/v1/timesheets/{id}/export` | Business administrator | Create audited CSV for one specifically approved revision |
+
+[Migration 004](../migrations/004_timesheets.sql) binds each week to its location and IANA timezone. An entry belongs to the week in which it starts and preserves the entire elapsed UTC interval, including overnight entries. A correction may adjust an interval within the existing recorded bounds. Extending hours or creating missing intervals requires an additional workflow. Every correction accepted into a superseding revision still requires period approval. The previous approved revision and its export remain available. CSV quotes fields and neutralizes spreadsheet formula prefixes. The app displays selectable CSV in the authenticated session. The API returns the filename and contents for local delivery.
+
+
+## Tasks
+
+| Method and path | Authority | Operation |
+| --- | --- | --- |
+| GET `/v1/tasks` | Staff owner or supervisor in scope | Up to 50 tasks, open assignments first, ordered by due time |
+| GET `/v1/tasks/{id}` | Current staff assignee or supervisor in scope | Task fields and current revision |
+| POST `/v1/tasks` | Supervisor in scope | Assign to an active staff member at the location |
+| POST `/v1/tasks/{id}/transitions` | Current staff assignee, prior assignee reporting completion, or authorized supervisor | Expected revision, action and required fields → updated task or completion report |
+| GET `/v1/task-conflicts` | Original staff reporter or supervisor in scope | Up to 30 completion reports with unresolved reports first |
+| POST `/v1/task-conflicts/{id}/review` | Supervisor at report location | Append one review reason while preserving the current assignment |
+
+[Migration 005](../migrations/005_tasks.sql) applies tenant and location row policies. Each write locks the task and checks its expected revision. Task state, revision snapshot, audit event and idempotency receipt commit together. Staff can start and complete their tasks. Supervisors can edit open tasks, cancel or reassign open tasks with a reason, and reopen completed or cancelled tasks with a reason. Reassignment returns the task to assigned. Due times resolve in the location timezone, with an explicit offset choice in repeated hours.
+
+The device records completion, device capture time, original task version and operation key in its encrypted queue. After current account scope is verified, it reuses the same operation key to deliver or recover the server receipt. When a delayed report refers to an in-progress revision held by the same staff member, the server preserves the report for review alongside the current assignment. An unauthorized or unsupported transition is rejected. A supervisor acknowledgement retains the report and leaves the current task untouched.

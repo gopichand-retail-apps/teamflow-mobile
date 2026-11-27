@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "TeamFlow",
+    "slug": "teamflow",
+    "version": "0.1.0",
+    "scheme": "teamflow-dev",
+    "userInterfaceStyle": "automatic",
+    "updates": { "enabled": false },
+    "icon": "./assets/teamflow-icon.png",
+    "android": {
+      "adaptiveIcon": { "foregroundImage": "./assets/teamflow-foreground.png", "backgroundColor": "#3730A3" },
+      "package": "com.localportfolio.teamflow.dev",
+      "versionCode": 1,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.localportfolio.teamflow.dev",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": { "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true } }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/teamflow-foreground.png",
+          "imageWidth": 180,
+          "backgroundColor": "#3730A3",
+          "dark": { "backgroundColor": "#151728" }
+        }
+      ],
+      ["expo-dev-client", { "launchMode": "most-recent" }],
+      "expo-sqlite",
+      ["expo-secure-store", { "configureAndroidBackup": true, "faceIDPermission": false }]
+    ]
+  }
+}

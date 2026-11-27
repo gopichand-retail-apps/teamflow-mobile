@@ -1,0 +1,20 @@
+{
+  "files": {
+    "includes": [
+      "**",
+      "!.local",
+      "!android",
+      "!ios",
+      "!package-lock.json",
+      "!docs",
+      "!.expo",
+      "!AGENTS.md",
+      "!01_REACT_NATIVE_TEAMFLOW.md",
+      "!README.md"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 115 },
+  "javascript": { "formatter": { "semicolons": "asNeeded" } },
+  "linter": { "rules": { "preset": "recommended" } },
+  "assist": { "enabled": false }
+}

@@ -1,0 +1,2 @@
+# The local Agent Standard is about 70 KB. This cap applies to TeamFlow.
+project_doc_max_bytes = 131072

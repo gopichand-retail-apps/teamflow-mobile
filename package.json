@@ -1,0 +1,57 @@
+{
+  "name": "teamflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "packageManager": "npm@11.12.1",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "scripts": {
+    "start": "expo start --dev-client --localhost --port 5752",
+    "api": "node --env-file-if-exists=.local/connection.env server/main.ts",
+    "migrate": "node --env-file-if-exists=.local/connection.env server/migrate.ts",
+    "bootstrap": "node --env-file-if-exists=.local/connection.env server/bootstrap.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint .",
+    "format:check": "biome format .",
+    "check:content": "node tools/check-content.ts",
+    "test": "node --env-file-if-exists=.local/connection.env --test --test-concurrency=1 tests/*.test.ts",
+    "coverage": "node --env-file-if-exists=.local/connection.env --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=server/**/*.ts --test-coverage-include=src/domain/*.ts --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 tests/*.test.ts",
+    "prebuild:android": "expo prebuild --platform android --no-install",
+    "bundle:android": "expo export --platform android --output-dir .local/bundle-android",
+    "bundle:ios": "expo export --platform ios --output-dir .local/bundle-ios"
+  },
+  "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "@react-navigation/native": "7.5.2",
+    "@react-navigation/native-stack": "7.21.1",
+    "@tanstack/react-query": "5.108.4",
+    "expo": "58.0.26",
+    "expo-crypto": "58.0.8",
+    "expo-dev-client": "58.0.21",
+    "expo-secure-store": "58.0.3",
+    "expo-splash-screen": "58.0.14",
+    "expo-sqlite": "58.0.18",
+    "expo-system-ui": "58.0.7",
+    "pg": "8.23.1",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-screens": "4.30.1",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.1"
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "24.13.2",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.0",
+    "typescript": "6.0.3"
+  }
+}
