@@ -46,7 +46,10 @@ try {
   })
   assert.equal(exit, 0, "Android timeclock witness failed")
   const entries = await db.owner.query("SELECT version, ended_at IS NOT NULL AS closed FROM time_entries")
-  assert.deepEqual(entries.rows, [{ version: 2, closed: true }])
+  assert.deepEqual(entries.rows, [
+    { version: 2, closed: true },
+    { version: 2, closed: true },
+  ])
   const observations = await db.owner.query(
     "SELECT operation_id, kind, depends_on, discrepancy FROM time_observations ORDER BY received_at",
   )
@@ -54,14 +57,20 @@ try {
   assert.equal(observations.rows[0].kind, "clock_in")
   assert.equal(observations.rows[1].depends_on, observations.rows[0].operation_id)
   assert.equal(observations.rows[1].discrepancy, "offline")
-  const decisions = await db.owner.query("SELECT reason FROM time_observation_decisions")
-  assert.deepEqual(decisions.rows, [{ reason: "Synthetic observation checked" }])
-  console.log(JSON.stringify({ event: "android.clock_witness", closed: 1, observations: 2, decisions: 1 }))
+  const decisions = await db.owner.query(
+    "SELECT resolution, reason, count(DISTINCT interval_id)::int AS intervals, count(*)::int AS punches FROM time_observation_resolutions GROUP BY resolution,reason",
+  )
+  assert.deepEqual(decisions.rows, [
+    { resolution: "accepted", reason: "Synthetic observation checked", intervals: 1, punches: 2 },
+  ])
+  console.log(JSON.stringify({ event: "android.clock_witness", closed: 2, observations: 2, decisions: 1 }))
 } finally {
-  try {
-    device("reverse", "--remove", "tcp:5751")
-  } catch {
-    /* Offline witness may already have removed it. */
+  for (const port of [5751, 5752]) {
+    try {
+      device("reverse", "--remove", `tcp:${port}`)
+    } catch {
+      /* Offline witness or transport loss may already have removed it. */
+    }
   }
   await api.close()
   await db.owner.end()

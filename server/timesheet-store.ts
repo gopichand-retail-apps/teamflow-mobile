@@ -108,10 +108,15 @@ export async function blockers(tx: Transaction, actor: Actor, period: PeriodScop
        SELECT 1 FROM time_entries t
        WHERE t.business_id=$1 AND t.employee_id=$2 AND t.location_id=$3 AND t.ended_at IS NULL AND t.started_at < $5
      ) AS open, EXISTS (
-       SELECT 1 FROM time_observations o LEFT JOIN time_observation_decisions d
-        ON (d.business_id,d.observation_id)=(o.business_id,o.id)
-       WHERE o.business_id=$1 AND o.employee_id=$2 AND o.location_id=$3 AND d.observation_id IS NULL
-         AND ((o.captured_at >= $4 AND o.captured_at < $5) OR (o.received_at >= $4 AND o.received_at < $5))
+       SELECT 1 FROM time_observations o
+       LEFT JOIN time_observation_resolutions r ON (r.business_id,r.observation_id)=(o.business_id,o.id)
+       LEFT JOIN time_observations i ON (i.business_id,i.employee_id,i.location_id,i.operation_id)=
+         (o.business_id,o.employee_id,o.location_id,o.depends_on) AND i.kind='clock_in'
+       LEFT JOIN time_entries t ON (t.business_id,t.employee_id,t.location_id,t.id)=
+         (o.business_id,o.employee_id,o.location_id,o.entry_id)
+       WHERE o.business_id=$1 AND o.employee_id=$2 AND o.location_id=$3 AND r.observation_id IS NULL
+         AND ((o.captured_at >= $4 AND o.captured_at < $5) OR (o.received_at >= $4 AND o.received_at < $5)
+           OR (i.captured_at >= $4 AND i.captured_at < $5) OR (t.started_at >= $4 AND t.started_at < $5))
      ) AS observations`,
     [actor.businessId, period.employeeId, period.locationId, period.from, period.to],
   )

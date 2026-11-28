@@ -102,3 +102,27 @@ export async function review(
   })
   return readPeriod(tx, actor, input.id)
 }
+
+export async function includeReconciledTime(
+  tx: Transaction,
+  actor: Actor,
+  capture: { employeeId: string; locationId: string; startedAt: string },
+  correlationId: string,
+) {
+  // The reconciliation caller already holds the employee lock shared by clock, submit and review.
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM timesheets WHERE business_id=$1 AND employee_id=$2 AND location_id=$3
+       AND from_at <= $4 AND to_at > $4`,
+    [actor.businessId, capture.employeeId, capture.locationId, capture.startedAt],
+  )
+  for (const { id } of rows) {
+    const period = await readPeriod(tx, actor, id)
+    if (period.state === "returned") continue // Staff resubmission rebuilds a returned week.
+    const intervals = mergeIntervals(await periodLines(tx, actor, periodScope(period)), period)
+    if (intervals.length > 100)
+      throw conflict("PERIOD_LIMIT", "This local period exceeds the supported entry count.")
+    const revision = period.revision + 1
+    await appendPeriod(tx, actor, { id, number: revision, intervals })
+    await audit(tx, actor, { action: "timesheet.offline_time_added", target: id, revision, correlationId })
+  }
+}

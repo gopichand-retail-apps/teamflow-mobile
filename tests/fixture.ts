@@ -94,9 +94,9 @@ export function client(origin: string, token?: string) {
   }
 }
 
-export async function firstBusiness(owner: pg.Pool, origin: string) {
-  await migrate(owner)
-  await migrate(owner)
+export async function firstBusiness(owner: pg.Pool, origin: string, schema?: number) {
+  await migrate(owner, schema)
+  await migrate(owner, schema)
   const code = await inTransaction(owner, issueBootstrap)
   const open = client(origin)
   const input = {

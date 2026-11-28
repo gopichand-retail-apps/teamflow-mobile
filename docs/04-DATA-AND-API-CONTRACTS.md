@@ -13,6 +13,7 @@ Runtime schemas live in [contracts.ts](../src/domain/contracts.ts). HTTP dispatc
 | POST `/v1/admin/locations`, `/v1/admin/enrollment-codes` | Admin | Name and IANA zone → ID. Location, staff/supervisor role and fresh code → expiry. |
 | POST `/v1/admin/memberships/{id}/locations`, `/revoke` | Admin | Location grant or empty revoke object → confirmation |
 | GET `/v1/shifts?from&to&cursor`, `/v1/shifts/{id}` | Staff or supervisor | UTC range up to 63 days. Results ordered by start and ID, 30 per page. Detail returns one scoped revision. |
+| GET `/v1/shifts/next` | Staff or supervisor | One published shift or JSON `null`. Staff see their own shifts. Supervisors see published shifts at their granted locations. |
 | POST `/v1/shifts` | Scoped supervisor | Staff, location, local start/end and optional offsets → draft revision |
 | POST `/v1/shifts/{id}/draft`, `/publish`, `/cancel` | Scoped supervisor | Expected current revision. Draft edits also supply revised times. Returns the committed revision. |
 
@@ -35,18 +36,22 @@ Local date/time inputs resolve through the location's IANA zone. Nonexistent tim
 
 The [baseline migration](../migrations/001_workforce.sql) installs tenant-qualified keys and a partial GiST exclusion rule for published intervals. [Migration 002](../migrations/002_schedule_scope.sql) applies schedule row policies. `changeShift` locks the shift and serializes visible changes per employee. `runCommand` stores the receipt in the same transaction. A failed constraint rolls back the revision and audit. A draft update leaves the published pointer unchanged. Cancellation preserves the prior publication and clears its reservation. Staff see published changes in the refreshed agenda and detail. A notification event stream and device reminders remain future work.
 
+Today selects a published shift with an end instant later than the API time and a start before midnight 14 calendar days after the current date at that shift’s store. Earlier starts sort first, including an active overnight shift. Canceled and draft revisions stay out of the query. The agenda keeps its separate pagination and revision history.
+
 The migrator records each version and applies changes transactionally. Back up the dedicated database before migrating records worth retaining. Forward repair is the default when rolling back would destroy schedule history. [Recovery status](07-MOBILE-BUILD-AND-RELEASE.md)
 
 ## Timeclock
 
 | Method and path | Authority | Input and output |
 | --- | --- | --- |
-| GET `/v1/clock` | Staff | Own open entry, 20 recent entries, and 20 recent observations |
+| GET `/v1/clock/reconciled` | Staff | Own open entry, 20 recent entries and 20 recent observations with acceptance or exclusion details |
+| GET `/v1/clock` | Staff | Previous client response shape with reason and decision time |
 | POST `/v1/time-entries/clock-in` | Staff, granted location | Location, device capture instant and optional unscheduled reason → server receipt |
 | POST `/v1/time-entries/{id}/clock-out` | Staff owning the entry | Location, device capture instant and expected version → closed receipt |
 | POST `/v1/observations` | Staff, granted location | Original captured punch and associated entry or pending operation → original receipt or observation |
-| GET `/v1/clock/review` | Supervisor, granted locations | Up to 30 unreviewed captures, oldest received first |
-| POST `/v1/observations/{id}/decision` | Supervisor in scope | Review reason → immutable decision attached to the capture |
+| GET `/v1/clock/reconciliation` | Supervisor, granted locations | Up to 30 unresolved items by receipt time. A dependent clock-out includes its original pending clock-in when available. |
+| POST `/v1/observations/{id}/reconcile` | Scoped supervisor independent of the employee | `accepted` with a reason on a linked clock-out, or `excluded` with a reason and optional `includeStart`. Receipt contains the affected captures with resolution, linked interval if accepted, and counterpart if paired. |
+| GET `/v1/clock/review`, POST `/v1/observations/{id}/decision` | Supervisor, granted locations | Previous client read shape and replay of existing acknowledgement receipts. Fresh acknowledgement requests receive an update-required conflict. |
 
 [Migration 003](../migrations/003_timeclock.sql) enforces a partial unique index for open entries and an exclusion constraint for half-open intervals. The PostgreSQL clock determines effective and received time for connected punches. Device capture time is recorded separately. An existing published shift must cover the server instant at the chosen location for a scheduled punch. An unscheduled clock-in requires a reason. Clock-out checks original owner, location, expected version and chronology. The interval retains its original IANA zone and can cross midnight or a DST transition.
 
@@ -69,7 +74,9 @@ sequenceDiagram
   API-->>Device: Confirmed receipt or awaiting review
 ```
 
-The request fingerprint represents the normalized punch and is common to online and observation delivery. A replay reauthorizes actor and location. If the online action committed, the observation route returns its original receipt. Otherwise the first valid observation delivery stores the capture for review. A reversed pair, missing dependency, stale entry or overlapping time remains an observation, with an explicit discrepancy. Device times greater than five minutes in the future or older than seven days are flagged. A supervisor acknowledgement preserves original captures and never changes effective hours. Stored review reasons and decisions are append-only.
+The request fingerprint represents the normalized punch and is common to online and observation delivery. A replay reauthorizes actor and location. If the online action committed, the observation route returns its original receipt. Otherwise the first valid observation delivery stores the capture for review. A reversed pair, missing dependency, stale entry or overlapping time remains an observation, with an explicit discrepancy. Device times greater than five minutes in the future or older than seven days are flagged. [Migration 006](../migrations/006_offline_reconciliation.sql) preserves captured rows, legacy acknowledgements and receipts. Legacy acknowledgements remain available in history and the captures return to the active worklist for an explicit decision. Acceptance requires two still-unresolved observations with the same employee, business and location. The clock-out must depend on the clock-in operation. The chosen timestamps must be ordered, have passed and fit the exclusion constraint. A reasoned exclusion can cover a pair or an individual capture. A capture against an existing online entry cannot create a second interval. If that online entry remains open, close it through the clock and use the existing reviewed correction workflow as needed.
+
+Offline acceptance uses the original device instants. The interval, resolutions, audit, any new timesheet revision and command receipt commit together. The employee-level lock serializes the decision with punches, submissions and approvals. The stored counterpart and interval IDs trace each resolution back to its immutable captures.
 
 
 ## Timesheets
@@ -84,7 +91,7 @@ The request fingerprint represents the normalized punch and is common to online 
 | POST `/v1/timesheets/{id}/corrections/{correctionId}/review` | Scoped supervisor independent of the proposer and employee | Accept into a superseding submission, or return with a reason |
 | POST `/v1/timesheets/{id}/export` | Business administrator | Create audited CSV for one specifically approved revision |
 
-[Migration 004](../migrations/004_timesheets.sql) binds each week to its location and IANA timezone. An entry belongs to the week in which it starts and preserves the entire elapsed UTC interval, including overnight entries. A correction may adjust an interval within the existing recorded bounds. Extending hours or creating missing intervals requires an additional workflow. Every correction accepted into a superseding revision still requires period approval. The previous approved revision and its export remain available. CSV quotes fields and neutralizes spreadsheet formula prefixes. The app displays selectable CSV in the authenticated session. The API returns the filename and contents for local delivery.
+[Migration 004](../migrations/004_timesheets.sql) binds each week to its location and IANA timezone. An entry belongs to the week in which it starts and preserves the entire elapsed UTC interval, including overnight entries. A correction may adjust an interval within the existing recorded bounds. An accepted offline pair adds one interval in its start week. For a submitted or approved week the API creates a superseding submission that preserves existing reviewed adjustments and requires period approval. Staff resubmit a returned week after reconciliation. Unresolved in-scope captures block submission and approval when their capture, receipt or linked start falls in the week. A prior approved revision and its export remain available while the new revision is reviewed. CSV quotes fields and neutralizes spreadsheet formula prefixes. The app displays selectable CSV in the authenticated session. The API returns the filename and contents for local delivery.
 
 
 ## Tasks

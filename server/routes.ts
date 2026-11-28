@@ -22,7 +22,7 @@ import { parse } from "./validation.ts"
 import { isTaskPath, taskRoute } from "./task-routes.ts"
 import { timesheetPath, timesheetRoute } from "./timesheet-routes.ts"
 import { addLocation, bootstrap, enroll, identify, requireRole, signIn } from "./identity.ts"
-import { authorizeDraft, changeShift, createDraft, listShifts, readShift } from "./schedule.ts"
+import { authorizeDraft, changeShift, createDraft, listShifts, nextShift, readShift } from "./schedule.ts"
 
 export type RequestData = {
   method: string
@@ -59,6 +59,7 @@ export async function route(tx: Transaction, request: RequestData): Promise<unkn
       }
       return listShifts(tx, actor, parse(scheduleQuery, data))
     }
+    if (path === "/v1/shifts/next") return nextShift(tx, actor)
     if (shiftMatch && !shiftMatch[2]) return readShift(tx, actor, parse(id, shiftMatch[1]))
     throw missing()
   }

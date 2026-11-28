@@ -1,5 +1,7 @@
 # TeamFlow Mobile
 
+For production implementation, read the [current work orders and release instructions](AGENTS.override.md) together with the existing app specification and universal standard.
+
 **TeamFlow mobile — shift scheduling, timeclock, timesheets and tasks for store staff on Android and iOS.**
 
 | Pairs with | Repository |

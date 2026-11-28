@@ -2,7 +2,13 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import test, { type TestContext } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
-import { clockReceipt, clockSnapshot, observation, reviewQueue } from "../src/domain/clock.ts"
+import {
+  clockReceipt,
+  clockSnapshot,
+  observation,
+  reconciliationReceipt,
+  reviewQueue,
+} from "../src/domain/clock.ts"
 import { sessionResult, shift } from "../src/domain/contracts.ts"
 import { zonedEditValue } from "../src/domain/time.ts"
 import {
@@ -214,22 +220,30 @@ test("TF-02 keeps offline and skewed captures immutable and limits review to the
   expectFailure(await staff.send(path, reason), 403, "FORBIDDEN")
   expectFailure(await boss.send(path, { reason: " " }), 400, "INVALID_INPUT")
   const decisionKey = randomUUID()
-  const reviewed = decode(observation, await boss.send(path, reason, decisionKey))
+  expectFailure(await boss.send(path, reason, decisionKey), 409, "OBSERVATION_DECISION_UPGRADE")
+  const reconcile = `/v1/observations/${received.observation.id}/reconcile`
+  const decision = { ...reason, outcome: "excluded" }
+  const receipt = decode(reconciliationReceipt, await boss.send(reconcile, decision, decisionKey))
+  const reviewed = receipt.observations[0]
+  assert.ok(reviewed)
   assert.equal(reviewed.decision?.reason, reason.reason)
   assert.equal(reviewed.capturedAt, received.observation.capturedAt)
-  assert.deepEqual(decode(observation, await boss.send(path, reason, decisionKey)), reviewed)
-  expectFailure(await boss.send(path, reason), 409, "OBSERVATION_REVIEWED")
+  assert.deepEqual(decode(reconciliationReceipt, await boss.send(reconcile, decision, decisionKey)), receipt)
+  expectFailure(await boss.send(reconcile, decision), 409, "OBSERVATION_REVIEWED")
   assert.equal(decode(reviewQueue, await boss.send("/v1/clock/review")).length, 4)
   const fresh = decode(clockSnapshot, await staff.send("/v1/clock"))
   assert.deepEqual(
     fresh.observations.find((row) => row.id === reviewed.id),
-    reviewed,
+    observation.parse({
+      ...reviewed,
+      decision: { reason: reviewed.decision?.reason, decidedAt: reviewed.decision?.decidedAt },
+    }),
   )
   assert.equal(fresh.open, null)
   const audit = await db.owner.query("SELECT action FROM audit_events WHERE target_id = $1 ORDER BY occurred_at", [
     reviewed.id,
   ])
-  assert.deepEqual(audit.rows, [{ action: "clock.observation" }, { action: "clock.observation_reviewed" }])
+  assert.deepEqual(audit.rows, [{ action: "clock.observation" }, { action: "clock.observation_excluded" }])
   await admin.send(`/v1/admin/memberships/${(await staff.me()).member.id}/revoke`, {})
   expectFailure(await staff.send(observations, { ...base, kind: "clock_in" }, inKey), 401, "UNAUTHORIZED")
   expectFailure(await open.send("/v1/clock"), 401, "UNAUTHORIZED")
