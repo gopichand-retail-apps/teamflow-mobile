@@ -4,7 +4,7 @@ import type { completeTask, newTask, Task, TaskReceipt, TaskTransition } from ".
 import { audit, runCommand } from "./commands.ts"
 import type { Transaction } from "./db.ts"
 import { scopedLocation } from "./directory.ts"
-import { conflict, missing } from "./failure.ts"
+import { conflict, HttpFailure, missing } from "./failure.ts"
 import { type Actor, requireRole } from "./identity.ts"
 import { appendTask, findTask, requireTask, taskConflictFor, taskScope } from "./task-store.ts"
 
@@ -15,7 +15,7 @@ async function activeAssignee(tx: Transaction, actor: Actor, input: { assigneeId
       FOR SHARE OF m`,
     [actor.businessId, input.assigneeId, input.locationId],
   )
-  if (!allowed.rowCount) throw missing()
+  return Boolean(allowed.rowCount)
 }
 
 export async function createTask(
@@ -24,7 +24,9 @@ export async function createTask(
   input: z.infer<typeof newTask>,
   correlationId: string,
 ) {
-  await activeAssignee(tx, actor, input)
+  if (!(await activeAssignee(tx, actor, input))) {
+    throw new HttpFailure(404, "NOT_FOUND", "This resource is unavailable.", ["assigneeId"])
+  }
   const id = randomUUID()
   await tx.query(
     `INSERT INTO tasks (business_id,id,location_id,assignee_id,title,details,priority,due_at,state,version)
@@ -112,8 +114,11 @@ async function applyTransition(
 ): Promise<TaskReceipt> {
   const { input, taskId, correlationId } = command
   const updated = nextTask(current, input)
-  if (input.action === "reassign") {
-    await activeAssignee(tx, actor, { assigneeId: input.assigneeId, locationId: current.location.id })
+  if (
+    input.action === "reassign" &&
+    !(await activeAssignee(tx, actor, { assigneeId: input.assigneeId, locationId: current.location.id }))
+  ) {
+    throw missing()
   }
   const changed = await tx.query(
     `UPDATE tasks SET version=version+1,assignee_id=$4,title=$5,details=$6,priority=$7,due_at=$8,state=$9,completion_note=$10

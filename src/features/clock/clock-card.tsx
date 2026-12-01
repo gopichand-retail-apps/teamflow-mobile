@@ -165,22 +165,32 @@ export function ClockCard({ next }: { next?: Shift }) {
       {pending.map(({ operationId, punch, rejected }) => (
         <View key={operationId} style={styles.stack}>
           <Copy kind={rejected ? "error" : "warning"}>
-            {rejected
-              ? errorText(rejected)
-              : text("clock.queued", {
-                  kind: text(`clock.kind.${punch.kind}`),
-                  time: clockTime(
-                    punch.capturedAt,
-                    user.locations.find((item) => item.id === punch.locationId)?.zone ?? "UTC",
-                  ),
-                })}
+            {text(rejected ? "clock.savedRecord" : "clock.queued", {
+              kind: text(`clock.kind.${punch.kind}`),
+              time: clockTime(
+                punch.capturedAt,
+                user.locations.find((item) => item.id === punch.locationId)?.zone ?? "UTC",
+              ),
+            })}
           </Copy>
           {rejected && (
-            <Action
-              kind="secondary"
-              label={text("common.dismiss")}
-              onPress={() => void clock.dismiss(operationId)}
-            />
+            <>
+              <Copy kind="error">{errorText(rejected)}</Copy>
+              <Action
+                kind="secondary"
+                label={text("clock.discardRejected")}
+                onPress={() =>
+                  Alert.alert(text("clock.discardRejected"), text("clock.rejectedDiscard"), [
+                    { text: text("common.dismiss"), style: "cancel" },
+                    {
+                      text: text("clock.discardRejected"),
+                      style: "destructive",
+                      onPress: () => void clock.dismiss(operationId),
+                    },
+                  ])
+                }
+              />
+            </>
           )}
         </View>
       ))}

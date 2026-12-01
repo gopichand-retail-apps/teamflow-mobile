@@ -1,11 +1,13 @@
-import type { Period, PeriodLine } from "../src/domain/timesheets.ts"
+import type { z } from "zod"
+import type { Period, PeriodLine, timesheetSummary } from "../src/domain/timesheets.ts"
 import { lockTimeSubject } from "./clock-store.ts"
 import type { Transaction } from "./db.ts"
 import { missing } from "./failure.ts"
 import type { Actor } from "./identity.ts"
 import { durationMs } from "../src/domain/timesheets.ts"
 
-const summary = `p.id, p.week_start::text AS "weekStart", v.revision, coalesce(r.decision, 'submitted') AS state,
+const summary = (revision: string, decision: string) => `p.id, p.week_start::text AS "weekStart",
+  ${revision} AS revision, coalesce(${decision}, 'submitted') AS state,
   jsonb_build_object('id',p.employee_id,'name',m.name) AS employee,
   jsonb_build_object('id',p.location_id,'name',l.name,'zone',p.zone) AS location`
 const from = `FROM timesheets p
@@ -25,7 +27,12 @@ type PeriodRow = Omit<Period, "from" | "to" | "submittedAt" | "totalMs" | "corre
   submittedAt: Date
 }
 
-async function correctionList(tx: Transaction, actor: Actor, id: string) {
+type PageBoundary = { after?: { sort: string; id: string } }
+
+export async function correctionList(tx: Transaction, businessId: string, id: string, paging?: PageBoundary) {
+  const order = paging ? "" : "(r.correction_id IS NULL) DESC, "
+  const predicate = paging ? "AND ($3::int IS NULL OR (c.revision <= $3 AND (c.revision < $3 OR c.id > $4)))" : ""
+  const params = paging ? [businessId, id, paging.after?.sort, paging.after?.id] : [businessId, id]
   const { rows } = await tx.query<Period["corrections"][number]>(
     `SELECT c.id, c.revision, c.entry_id AS "entryId", c.proposer_id AS "proposerId",
       to_char(c.start_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "startsAt",
@@ -36,8 +43,9 @@ async function correctionList(tx: Transaction, actor: Actor, id: string) {
       FROM timesheet_corrections c LEFT JOIN timesheet_correction_reviews r
       ON (r.business_id,r.timesheet_id,r.correction_id) = (c.business_id,c.timesheet_id,c.id)
       WHERE c.business_id = $1 AND c.timesheet_id = $2
-      ORDER BY (r.correction_id IS NULL) DESC, c.revision DESC, c.id LIMIT 20`,
-    [actor.businessId, id],
+      ${predicate}
+      ORDER BY ${order}c.revision DESC, c.id LIMIT ${paging ? 21 : 20}`,
+    params,
   )
   return rows
 }
@@ -67,9 +75,17 @@ export async function findCorrection(
   return rows[0]
 }
 
+export async function requirePeriod(tx: Transaction, actor: Actor, id: string) {
+  const { rowCount } = await tx.query("SELECT 1 FROM timesheets WHERE business_id=$1 AND id=$2", [
+    actor.businessId,
+    id,
+  ])
+  if (!rowCount) throw missing()
+}
+
 export async function readPeriod(tx: Transaction, actor: Actor, id: string, revision?: number): Promise<Period> {
   const { rows } = await tx.query<PeriodRow>(
-    `SELECT ${summary}, ${dates} ${from} AND p.id = $2
+    `SELECT ${summary("v.revision", "r.decision")}, ${dates} ${from} AND p.id = $2
     AND ($3::int IS NULL OR v.revision = $3)
     AND (CASE WHEN $4 = 'admin' THEN r.decision = 'approved'
       ELSE $3 IS NOT NULL OR v.revision = p.current_revision END)
@@ -78,7 +94,7 @@ export async function readPeriod(tx: Transaction, actor: Actor, id: string, revi
   )
   const row = rows[0]
   if (!row) throw missing()
-  const corrections = actor.role === "admin" ? [] : await correctionList(tx, actor, row.id)
+  const corrections = actor.role === "admin" ? [] : await correctionList(tx, actor.businessId, row.id)
   return {
     ...row,
     from: row.from.toISOString(),
@@ -89,14 +105,24 @@ export async function readPeriod(tx: Transaction, actor: Actor, id: string, revi
   }
 }
 
-export async function listPeriods(tx: Transaction, actor: Actor) {
-  const { rows } = await tx.query(
-    `SELECT id, "weekStart", revision, state, employee, location FROM (
-       SELECT DISTINCT ON (p.id) ${summary} ${from}
-        AND (CASE WHEN $2 = 'admin' THEN r.decision = 'approved' ELSE v.revision = p.current_revision END)
-        ORDER BY p.id,v.revision DESC
-     ) visible ORDER BY "weekStart" DESC, id LIMIT 30`,
-    [actor.businessId, actor.role],
+export async function listPeriods(tx: Transaction, actor: Actor, paging?: PageBoundary) {
+  const { rows } = await tx.query<z.infer<typeof timesheetSummary>>(
+    `SELECT ${summary("visible.revision", "visible.decision")}
+       FROM timesheets p
+       JOIN locations l ON (l.business_id,l.id) = (p.business_id,p.location_id)
+       JOIN memberships m ON (m.business_id,m.id) = (p.business_id,p.employee_id)
+       JOIN LATERAL (
+         SELECT v.revision, r.decision
+         FROM timesheet_versions v LEFT JOIN timesheet_reviews r
+           ON (r.business_id,r.timesheet_id,r.revision) = (v.business_id,v.timesheet_id,v.revision)
+         WHERE (v.business_id,v.timesheet_id) = (p.business_id,p.id)
+           AND (CASE WHEN $2 = 'admin' THEN r.decision = 'approved' ELSE v.revision = p.current_revision END)
+         ORDER BY v.revision DESC LIMIT 1
+       ) visible ON true
+       WHERE p.business_id = $1
+         AND ($3::date IS NULL OR (p.week_start <= $3 AND (p.week_start < $3 OR p.id > $4)))
+       ORDER BY p.week_start DESC, p.id LIMIT $5`,
+    [actor.businessId, actor.role, paging?.after?.sort, paging?.after?.id, paging ? 31 : 30],
   )
   return rows
 }

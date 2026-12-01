@@ -1,16 +1,24 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Text } from "react-native"
 import { api } from "../../data/api"
 import { useCommand } from "../../data/commands"
 import { useAccess } from "../../data/session"
-import { csvFile, type Period, type PeriodLine, reviewPeriod, timesheet } from "../../domain/timesheets"
+import {
+  correctionPage,
+  csvFile,
+  type Period,
+  type PeriodLine,
+  reviewPeriod,
+  timesheet,
+} from "../../domain/timesheets"
 import type { Routes } from "../../navigation"
 import { text } from "../../shared/content"
 import { Action, Busy, Copy, Feedback, Field, Page, Panel, useTheme } from "../../shared/ui"
 import { clockTime } from "../clock/clock-card"
 import { CorrectionCard, CorrectionForm } from "./correction"
+import { reviewPagePath, scopeChanged } from "./pages"
 
 export function TimesheetScreen({ route, navigation }: NativeStackScreenProps<Routes, "Timesheet">) {
   const { user, token } = useAccess()
@@ -46,6 +54,7 @@ export function TimesheetScreen({ route, navigation }: NativeStackScreenProps<Ro
   function reload(updated: Period) {
     client.setQueryData(["period", id, revision], updated)
     void client.invalidateQueries({ queryKey: ["periods"] })
+    void client.invalidateQueries({ queryKey: ["corrections", id] })
     setTarget(undefined)
     setReason("")
   }
@@ -156,10 +165,59 @@ export function TimesheetScreen({ route, navigation }: NativeStackScreenProps<Ro
           )}
         </Panel>
       ))}
-      {active &&
-        period.corrections.map((item) => (
-          <CorrectionCard key={item.id} proposal={item} period={period} current={active} reload={reload} />
-        ))}
+      {active && user.member.role !== "admin" && <CorrectionHistory period={period} reload={reload} />}
     </Page>
+  )
+}
+
+function CorrectionHistory({ period, reload }: { period: Period; reload: (updated: Period) => void }) {
+  const { token, user } = useAccess()
+  const client = useQueryClient()
+  const queryKey = [
+    "corrections",
+    period.id,
+    user.business.id,
+    user.member.id,
+    user.locations.map((location) => location.id),
+  ]
+  const history = useInfiniteQuery({
+    queryKey,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      api(reviewPagePath(`/v1/timesheets/${period.id}/corrections`, pageParam), correctionPage, { token, signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  })
+  const restricted = scopeChanged(history.error)
+  const proposals = restricted ? [] : (history.data?.pages.flatMap((page) => page.corrections) ?? [])
+  return (
+    <>
+      {(proposals.length > 0 || history.isPending || history.isError) && (
+        <Copy kind="section">{text("period.corrections")}</Copy>
+      )}
+      {history.isPending && <Busy />}
+      {proposals.map((item) => (
+        <CorrectionCard key={item.id} proposal={item} period={period} current reload={reload} />
+      ))}
+      <Feedback
+        error={history.error}
+        retry={
+          !history.isFetchNextPageError || restricted ? () => void client.resetQueries({ queryKey }) : undefined
+        }
+      />
+      {!restricted && history.hasNextPage && (
+        <Action
+          kind="secondary"
+          label={text(
+            history.isFetchingNextPage
+              ? "common.working"
+              : history.isFetchNextPageError
+                ? "common.retry"
+                : "period.moreCorrections",
+          )}
+          disabled={history.isFetching}
+          onPress={() => void history.fetchNextPage({ cancelRefetch: false })}
+        />
+      )}
+    </>
   )
 }

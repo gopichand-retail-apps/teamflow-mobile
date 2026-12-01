@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { View } from "react-native"
 import { useCommand } from "../data/commands"
+import { workspaceNoticeKey } from "../data/environment"
 import { bootstrapInput, enrollInput, sessionResult, signInInput } from "../domain/contracts"
 import { text } from "../shared/content"
 import { Action, Copy, Feedback, Field, Page, Panel, styles } from "../shared/ui"
@@ -81,12 +82,21 @@ export function AuthScreen({ onSignIn }: { onSignIn: (token: string) => Promise<
   return (
     <Page>
       <View style={styles.stack}>
-        <Copy kind="muted">{text("app.local")}</Copy>
+        {workspaceNoticeKey ? <Copy kind="muted">{text(workspaceNoticeKey)}</Copy> : null}
         <Copy kind="title">{heading}</Copy>
       </View>
       <Panel>
         {mode !== "sign-in" && (
-          <Field label={text(mode === "bootstrap" ? "auth.setupCode" : "auth.code")} {...field("code")} />
+          <Field
+            label={text(
+              mode === "bootstrap"
+                ? workspaceNoticeKey === "app.local"
+                  ? "auth.setupCode"
+                  : "auth.businessSetupCode"
+                : "auth.code",
+            )}
+            {...field("code")}
+          />
         )}
         {mode === "bootstrap" && (
           <Field label={text("auth.businessName")} autoCapitalize="words" {...field("businessName")} />

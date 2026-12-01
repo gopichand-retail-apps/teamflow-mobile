@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { api, ApiError } from "../../data/api"
-import { queuedDeviceItems, settlePunch, taskQueueScope } from "../../data/clock-outbox"
+import { queuedDeviceItems, taskQueueScope } from "../../data/clock-outbox"
 import { useAccess } from "../../data/session"
-import { pendingCompletion, task, taskConflictList, taskList, taskReceipt } from "../../domain/tasks"
+import { flushTaskQueue } from "../../data/task-sync"
+import { pendingCompletion, task, taskConflictList, taskList } from "../../domain/tasks"
 
 export const taskPath = (id: string) => `/v1/tasks/${id}`
 export const queueKey = (scope?: string) => ["task-queue", scope] as const
@@ -55,6 +56,15 @@ export function useTaskQueue() {
   return { scope: scope.data, entries, error: scope.error ?? entries.error }
 }
 
+export function refreshTaskDelivery(client: QueryClient, scope: string) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: queueKey(scope) }),
+    client.invalidateQueries({ queryKey: ["tasks"] }),
+    client.invalidateQueries({ queryKey: ["task"] }),
+    client.invalidateQueries({ queryKey: ["task-conflicts"] }),
+  ])
+}
+
 export function TaskDelivery() {
   const { token } = useAccess()
   const client = useQueryClient()
@@ -65,55 +75,14 @@ export function TaskDelivery() {
     const controller = new AbortController()
     let failures = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    async function send(scope: string) {
-      let changed = false
-      try {
-        for (const item of await queuedDeviceItems(scope, pendingCompletion)) {
-          if (controller.signal.aborted) return
-          if (item.rejected) continue
-          const { taskId, completion } = item.value
-          try {
-            await api(`${taskPath(taskId)}/transitions`, taskReceipt, {
-              token,
-              body: completion,
-              operationId: item.operationId,
-              signal: controller.signal,
-            })
-            await settlePunch(scope, item.operationId)
-          } catch (error) {
-            if (
-              !(error instanceof ApiError) ||
-              controller.signal.aborted ||
-              !error.status ||
-              error.status === 429 ||
-              error.status >= 500
-            )
-              return
-            if (error.status === 401) {
-              await client.invalidateQueries({ queryKey: ["tasks"] })
-              return
-            }
-            await settlePunch(scope, item.operationId, error.code)
-          }
-          changed = true
-        }
-      } finally {
-        if (changed && !controller.signal.aborted) {
-          await Promise.all([
-            client.invalidateQueries({ queryKey: queueKey(scope) }),
-            client.invalidateQueries({ queryKey: ["tasks"] }),
-            client.invalidateQueries({ queryKey: ["task"] }),
-            client.invalidateQueries({ queryKey: ["task-conflicts"] }),
-          ])
-        }
-      }
-    }
     async function retry(scope: string) {
       try {
-        await send(scope)
+        await flushTaskQueue(scope, token, controller.signal)
       } catch {
-        if (!controller.signal.aborted) void client.invalidateQueries({ queryKey: queueKey(scope) })
+        // Foreground retry reports the failure. Background delivery backs off.
       }
+      if (controller.signal.aborted) return
+      await refreshTaskDelivery(client, scope)
       if (controller.signal.aborted) return
       const delay = Math.min(8000 * 2 ** failures++, 45000) + Math.floor(Math.random() * 1500)
       timer = setTimeout(() => void retry(scope), delay)

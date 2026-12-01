@@ -1,0 +1,23 @@
+// Copied into the generated Expo app module. Keep values and signing material external.
+def teamflowExpected = /* PROFILE */ [:]
+def teamflowSigningInputs = [
+    'TEAMFLOW_ANDROID_KEYSTORE', 'TEAMFLOW_ANDROID_STORE_PASSWORD',
+    'TEAMFLOW_ANDROID_KEY_ALIAS', 'TEAMFLOW_ANDROID_KEY_PASSWORD'
+]
+def teamflowSigningReady = teamflowSigningInputs.every { System.getenv(it) }
+def verifyTeamflowRelease = tasks.register('verifyTeamflowRelease') {
+    doLast {
+        if (!teamflowExpected || !teamflowExpected.every { key, value -> System.getenv(key) == value }) {
+            throw new GradleException('Regenerate Android from the selected TeamFlow HTTPS release profile.')
+        }
+        if (!teamflowSigningReady || !file(System.getenv('TEAMFLOW_ANDROID_KEYSTORE')).isFile()) {
+            throw new GradleException('Provide a protected TeamFlow upload keystore and signing inputs.')
+        }
+        if (file(System.getenv('TEAMFLOW_ANDROID_KEYSTORE')).canonicalFile.name == 'debug.keystore') {
+            throw new GradleException('Use the TeamFlow release or rehearsal signer.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' || it.name == 'createBundleReleaseJsAndAssets' }.configureEach {
+    dependsOn(verifyTeamflowRelease)
+}

@@ -1,21 +1,30 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { View } from "react-native"
+import { FlatList, View } from "react-native"
 import { api } from "../../data/api"
+import { reviewPagePath, scopeChanged } from "./pages"
 import { useCommand } from "../../data/commands"
 import { useAccess } from "../../data/session"
-import { lastClosedWeek, periodList, submitPeriod, timesheet } from "../../domain/timesheets"
+import { lastClosedWeek, periodPage, submitPeriod, timesheet } from "../../domain/timesheets"
 import type { Routes } from "../../navigation"
 import { text } from "../../shared/content"
-import { Action, Busy, Copy, Feedback, Field, Page, Panel, styles } from "../../shared/ui"
+import { Action, Busy, Copy, Feedback, Field, Panel, styles } from "../../shared/ui"
 
 export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, "Timesheets">) {
   const { user, token } = useAccess()
-  const result = useQuery({
-    queryKey: ["periods"],
-    queryFn: ({ signal }) => api("/v1/timesheets", periodList, { token, signal }),
+  const client = useQueryClient()
+  const result = useInfiniteQuery({
+    queryKey: ["periods", user.business.id, user.member.id, user.locations.map((location) => location.id)],
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      api(reviewPagePath("/v1/timesheets/page", pageParam), periodPage, { token, signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   })
+  const restricted = scopeChanged(result.error)
+  const periods = restricted ? [] : (result.data?.pages.flatMap((page) => page.periods) ?? [])
+  const reset = () => client.resetQueries({ queryKey: ["periods"] })
+  const loadOlder = () => void result.fetchNextPage({ cancelRefetch: false })
   const [selected, setSelected] = useState(user.locations[0]?.id)
   const location = user.locations.find((item) => item.id === selected)
   const [date, setDate] = useState(() => lastClosedWeek(location?.zone ?? "UTC"))
@@ -28,12 +37,12 @@ export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, 
     if (!input.success) return
     const received = await command.run("/v1/timesheets", timesheet, input.data)
     if (!received) return
-    await result.refetch()
+    await reset()
     navigation.navigate("Timesheet", { id: received.id })
   }
 
-  return (
-    <Page>
+  const header = (
+    <>
       <Copy kind="title">{text("period.title")}</Copy>
       {user.member.role === "staff" && (
         <Panel>
@@ -62,15 +71,52 @@ export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, 
           />
         </Panel>
       )}
-      <Feedback error={result.error} retry={() => void result.refetch()} />
       {result.isLoading && <Busy />}
-      {result.isSuccess && result.data.length === 0 && (
+      {result.isSuccess && periods.length === 0 && (
         <Panel>
           <Copy>{text("period.empty")}</Copy>
         </Panel>
       )}
-      {result.data?.map((item) => (
-        <Panel key={item.id}>
+    </>
+  )
+  return (
+    <FlatList
+      contentContainerStyle={styles.page}
+      keyboardShouldPersistTaps="handled"
+      contentInsetAdjustmentBehavior="automatic"
+      data={periods}
+      keyExtractor={(item) => item.id}
+      ListHeaderComponent={header}
+      ListFooterComponent={
+        <View style={styles.stack}>
+          <Feedback
+            error={result.error}
+            retry={!result.isFetchNextPageError || restricted ? () => void reset() : undefined}
+          />
+          {!restricted && result.hasNextPage && (
+            <Action
+              kind="secondary"
+              label={text(
+                result.isFetchingNextPage
+                  ? "common.working"
+                  : result.isFetchNextPageError
+                    ? "common.retry"
+                    : "period.more",
+              )}
+              disabled={result.isFetching}
+              onPress={loadOlder}
+            />
+          )}
+          <Action
+            kind="secondary"
+            label={text("common.refresh")}
+            disabled={result.isFetching}
+            onPress={() => void reset()}
+          />
+        </View>
+      }
+      renderItem={({ item }) => (
+        <Panel>
           <Copy kind="section">{text("period.week", { date: item.weekStart })}</Copy>
           <Copy>{text("common.pair", { first: item.employee.name, second: item.location.name })}</Copy>
           <Copy>
@@ -82,8 +128,7 @@ export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, 
             onPress={() => navigation.navigate("Timesheet", { id: item.id })}
           />
         </Panel>
-      ))}
-      <Action kind="secondary" label={text("common.refresh")} onPress={() => void result.refetch()} />
-    </Page>
+      )}
+    />
   )
 }

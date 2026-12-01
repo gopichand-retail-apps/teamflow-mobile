@@ -55,6 +55,9 @@ export const timesheet = timesheetSummary.extend({
   corrections: z.array(correction).max(20),
 })
 export const periodList = z.array(timesheetSummary).max(30)
+const nextCursor = z.string().max(300).nullable()
+export const periodPage = z.strictObject({ periods: periodList, nextCursor })
+export const correctionPage = z.strictObject({ corrections: timesheet.shape.corrections, nextCursor })
 export const csvFile = z.strictObject({ filename: z.string().max(120), contents: z.string().max(100000) })
 export type Period = z.infer<typeof timesheet>
 export type PeriodLine = z.infer<typeof timesheetLine>

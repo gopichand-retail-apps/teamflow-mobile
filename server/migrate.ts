@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
 import type pg from "pg"
-import { databaseUrl, inTransaction, openDatabase, type Transaction } from "./db.ts"
+import { databaseUrl, inTransaction, openDatabase, openReleaseDatabase, type Transaction } from "./db.ts"
 
 const migrations = [
   "001_workforce.sql",
@@ -10,6 +10,7 @@ const migrations = [
   "004_timesheets.sql",
   "005_tasks.sql",
   "006_offline_reconciliation.sql",
+  "007_timesheet_pages.sql",
 ]
 export const schemaVersion = migrations.length
 
@@ -48,10 +49,16 @@ async function installWorkforceSchema(tx: Transaction, schema: string) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const pool = openDatabase(databaseUrl(process.env.TEAMFLOW_MIGRATION_URL, "local"))
+  const release = process.argv.includes("--release")
+  const pool = release
+    ? openReleaseDatabase(process.env, "migration")
+    : openDatabase(databaseUrl(process.env.TEAMFLOW_MIGRATION_URL, "local"))
   try {
     await migrate(pool)
     console.log(`TeamFlow schema v${schemaVersion} is ready.`)
+  } catch (error) {
+    if (!release) throw error
+    throw new Error("TeamFlow release migration failed. Check the isolated database, permissions and btree_gist.")
   } finally {
     await pool.end()
   }

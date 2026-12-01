@@ -44,6 +44,8 @@ def run():
     enter("Local due date and time (YYYY-MM-DDTHH:mm)", "2026-12-01T14:30")
     tap("High priority", scroll=True)
     tap("Save task", scroll=True)
+    find("Task created")
+    tap("View created task")
     find("Revision 1")
     screenshot("task-assigned.png")
     back()

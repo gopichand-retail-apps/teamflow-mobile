@@ -73,7 +73,7 @@ function Root() {
                 label={text("account.signOutLocal")}
                 kind="secondary"
                 onPress={() =>
-                  Alert.alert(text("account.signOutTitle"), text("account.allClockDiscard"), [
+                  Alert.alert(text("account.signOutTitle"), text("account.lockedSignOut"), [
                     { text: text("common.dismiss"), style: "cancel" },
                     {
                       text: text("account.signOutLocal"),
@@ -145,7 +145,7 @@ function Root() {
       {indicator}
       {access ? (
         <WorkspaceSession
-          key={access.user.member.id}
+          key={`${access.user.business.id}:${access.user.member.id}`}
           access={access}
           onUnauthorized={() => void session.clear().catch(() => undefined)}
         >

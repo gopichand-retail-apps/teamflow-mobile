@@ -4,6 +4,7 @@ import { useRef, useState } from "react"
 import { Alert, Text, View } from "react-native"
 import { api } from "../data/api"
 import { useCommand } from "../data/commands"
+import { workspaceNoticeKey } from "../data/environment"
 import { useAccess } from "../data/session"
 import {
   expiryResult,
@@ -93,7 +94,7 @@ export function SetupScreen({ navigation }: NativeStackScreenProps<Routes, "Setu
 
   return (
     <Page>
-      <Copy kind="muted">{text("app.local")}</Copy>
+      {workspaceNoticeKey ? <Copy kind="muted">{text(workspaceNoticeKey)}</Copy> : null}
       <Copy kind="title">{text("setup.title")}</Copy>
       <Copy>{user.business.name}</Copy>
       <View style={styles.wrap}>
