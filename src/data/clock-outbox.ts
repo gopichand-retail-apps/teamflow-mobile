@@ -13,6 +13,7 @@ import { z } from "zod"
 import { observationInput, type Punch } from "../domain/clock"
 import type { User } from "../domain/contracts"
 import { ApiError } from "./api"
+import { environmentScope } from "./environment"
 
 const secureOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }
 const encoder = new TextEncoder()
@@ -45,7 +46,10 @@ export async function taskQueueScope(user: User) {
 }
 
 export function clockScope(user: User) {
-  return digestStringAsync(CryptoDigestAlgorithm.SHA256, `teamflow.local:${user.business.id}:${user.member.id}`)
+  return digestStringAsync(
+    CryptoDigestAlgorithm.SHA256,
+    `${environmentScope}:${user.business.id}:${user.member.id}`,
+  )
 }
 
 const keyName = (scope: string) => `teamflow-clock-v1-${scope}`
@@ -98,22 +102,58 @@ export function enqueuePunch(scope: string, punch: Punch) {
 }
 
 export function enqueueDeviceItem(scope: string, value: unknown) {
+  return serialize(() => insertItem(scope, value))
+}
+
+export function beginDeviceIntent<T>(scope: string, value: T, schema: z.ZodType<T>) {
+  return serialize(async () => {
+    const [previous] = await queuedDeviceItems(scope, schema)
+    if (previous) return previous
+    const operationId = await insertItem(scope, value)
+    return { operationId, value, rejected: null }
+  })
+}
+
+// Every scope ends with its member's SHA-256 digest: the bare digest, or a `tasks-` / `task-create-` prefix on it.
+// The bound counts that member's clock, task and task-creation records together, and nobody else's. Another member
+// cannot see or clear a previous member's queue, so a shared device must not let it block them.
+const digestLength = 64
+const pendingLimit = 50
+
+async function insertItem(scope: string, value: unknown) {
+  const db = await outbox()
+  const operationId = randomUUID()
+  const sealed = await sealItem(scope, operationId, value, true)
+  const added = await db.runAsync(
+    `INSERT INTO clock_outbox(scope, operation_id, sealed)
+       SELECT ?, ?, ? WHERE (SELECT count(*) FROM clock_outbox WHERE substr(scope, -${digestLength}) = ?) < ${pendingLimit}`,
+    scope,
+    operationId,
+    sealed,
+    scope.slice(-digestLength),
+  )
+  if (!added.changes) throw new ApiError("CLOCK_QUEUE_FULL", 409)
+  return operationId
+}
+
+async function sealItem(scope: string, operationId: string, value: unknown, create: boolean) {
+  const key = await keyFor(scope, create)
+  const sealed = await aesEncryptAsync(encoder.encode(JSON.stringify(value)), key, {
+    additionalData: associatedData(scope, operationId),
+  })
+  return sealed.combined("base64")
+}
+
+export function replaceDeviceItem(scope: string, operationId: string, value: unknown) {
   return serialize(async () => {
     const db = await outbox()
-    const operationId = randomUUID()
-    const key = await keyFor(scope, true)
-    const sealed = await aesEncryptAsync(encoder.encode(JSON.stringify(value)), key, {
-      additionalData: associatedData(scope, operationId),
-    })
-    const added = await db.runAsync(
-      `INSERT INTO clock_outbox(scope, operation_id, sealed)
-       SELECT ?, ?, ? WHERE (SELECT count(*) FROM clock_outbox) < 50`,
+    const sealed = await sealItem(scope, operationId, value, false)
+    await db.runAsync(
+      "UPDATE clock_outbox SET sealed = ?, rejected = NULL WHERE scope = ? AND operation_id = ?",
+      sealed,
       scope,
       operationId,
-      await sealed.combined("base64"),
     )
-    if (!added.changes) throw new ApiError("CLOCK_QUEUE_FULL", 409)
-    return operationId
   })
 }
 
@@ -133,17 +173,20 @@ export function settlePunch(scope: string, operationId: string, rejected?: strin
   })
 }
 
-export function clearClockQueue(scope?: string) {
-  return serialize(async () => {
-    const db = await outbox()
-    const scopes = scope
-      ? [scope]
-      : (await db.getAllAsync<{ scope: string }>("SELECT DISTINCT scope FROM clock_outbox")).map(
-          (row) => row.scope,
-        )
-    for (const id of scopes) {
-      await SecureStore.deleteItemAsync(keyName(id), secureOptions)
-      await db.runAsync("DELETE FROM clock_outbox WHERE scope = ?", id)
-    }
-  })
+export async function staffQueueCounts(user: User) {
+  const clock = await clockScope(user)
+  const tasks = `tasks-${clock}`
+  const db = await outbox()
+  const counts = await db.getFirstAsync<{ clock: number; tasks: number; rejected: number }>(
+    `SELECT count(CASE WHEN scope = ? THEN 1 END) AS clock,
+            count(CASE WHEN scope = ? THEN 1 END) AS tasks,
+            count(rejected) AS rejected
+     FROM clock_outbox WHERE scope IN (?, ?)`,
+    clock,
+    tasks,
+    clock,
+    tasks,
+  )
+  if (!counts) throw new ApiError("CLOCK_STORAGE", 0)
+  return counts
 }

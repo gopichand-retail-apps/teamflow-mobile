@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 
 serial = os.environ["TEAMFLOW_SERIAL"]
 adb = os.environ["TEAMFLOW_ADB"]
-package = "com.localportfolio.teamflow.dev"
+package = os.environ.get("TEAMFLOW_WITNESS_ANDROID_PACKAGE", "com.localportfolio.teamflow.dev")
 launch_uri = "teamflow-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A5752"
 evidence = Path(".local/android-evidence")
 evidence.mkdir(parents=True, exist_ok=True)
@@ -26,7 +26,10 @@ def device(*args, binary=False, check=True):
 
 
 def launch():
-    device("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", launch_uri, package)
+    if package == "com.localportfolio.teamflow.rehearsal":
+        device("shell", "am", "start", "-n", f"{package}/.MainActivity")
+    else:
+        device("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", launch_uri, package)
 
 
 def nodes():
@@ -49,8 +52,17 @@ def center(node):
 
 def find(label, *, kind=None, scroll=False, timeout=35, dismiss_dev_menu=False):
     deadline = time.monotonic() + timeout
+    waited_for_system_ui = False
     while time.monotonic() < deadline:
         tree = nodes()
+        if package.endswith(".rehearsal") and not waited_for_system_ui:
+            stalled = any(node.attrib.get("text") == "System UI isn't responding" for node in tree)
+            wait = next((node for node in tree if node.attrib.get("text") == "Wait" and center(node)), None)
+            if stalled and wait is not None:
+                print("Android emulator: continued after a System UI timeout.", flush=True)
+                device("shell", "input", "tap", *center(wait))
+                waited_for_system_ui = True
+                continue
         if dismiss_dev_menu:
             dev_menu = any(node.attrib.get("text", "").startswith("Runtime version: exposdk:") for node in tree)
             if dev_menu:

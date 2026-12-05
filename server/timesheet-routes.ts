@@ -7,7 +7,8 @@ import { type Actor, requireRole } from "./identity.ts"
 import type { RequestData } from "./routes.ts"
 import { decide, propose } from "./timesheet-corrections.ts"
 import { periodCsv } from "./timesheet-export.ts"
-import { listPeriods, readPeriod } from "./timesheet-store.ts"
+import { listPeriods, readPeriod, requirePeriod } from "./timesheet-store.ts"
+import { correctionPage, periodPage } from "./timesheet-pages.ts"
 import { review, submit } from "./timesheets.ts"
 import { parse } from "./validation.ts"
 
@@ -19,6 +20,14 @@ export async function timesheetRoute(tx: Transaction, actor: Actor, request: Req
   const { method, path, body, correlationId } = request
   if (method === "GET") {
     if (path === "/v1/timesheets") return listPeriods(tx, actor)
+    if (path === "/v1/timesheets/page") return periodPage(tx, actor, request.query)
+    const history = /^\/v1\/timesheets\/([^/]+)\/corrections$/.exec(path)
+    if (history) {
+      if (actor.role === "admin") throw forbidden()
+      const periodId = parse(id, history[1])
+      await requirePeriod(tx, actor, periodId)
+      return correctionPage(tx, actor, periodId, request.query)
+    }
     const detail = /^\/v1\/timesheets\/([^/]+)(?:\/revisions\/(\d{1,9}))?$/.exec(path)
     if (!detail) throw missing()
     return readPeriod(tx, actor, parse(id, detail[1]), detail[2] ? Number(detail[2]) : undefined)

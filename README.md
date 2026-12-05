@@ -1,50 +1,131 @@
 # TeamFlow Mobile
 
-**TeamFlow mobile — shift scheduling, timeclock, timesheets and tasks for store staff on Android and iOS.**
+**Shift scheduling, timeclock, timesheets and tasks for store staff, on Android and iOS.** A staff member clocks in even when the store's Wi-Fi is down, a second person approves the hours, and payroll reads an approved file whose hours match what was approved.
 
-| Pairs with | Repository |
+For production work, read [the work orders and release instructions](AGENTS.override.md) with the existing specification and universal standard. Everything below uses synthetic businesses, people and locations.
+
+**Version** 0.1.0 · **Targets** Android and iOS · **Scope** scheduling, timeclock, timesheets and tasks (TF-01 to TF-04) · **State of this branch** uncommitted work on `teamflow/connected-identity-and-offline-export`.
+
+## What each reader sees
+
+The same week passes through three people. Start with the role that matches you.
+
+### Staff: see the shift, clock in, keep working offline
+
+| Today | Clock in (online) | Clock in (offline, saved on the device) |
+| --- | --- | --- |
+| <img src="docs/evidence/staff-today.png" alt="Staff Today screen showing the published shift" width="200"> | <img src="docs/evidence/clock-staff-online.png" alt="Staff clocked in with a confirmed server time" width="200"> | <img src="docs/evidence/clock-staff-offline.png" alt="Two punches saved on the device while the API is unreachable" width="200"> |
+
+An offline punch is stored encrypted on the phone with the time the device captured it. It is delivered later with its original key, so a retry or a second delivery cannot add hours.
+
+### Supervisor: publish shifts, assign tasks, review what was recorded
+
+| Publish a shift | Assign a task | Review a task the staff member completed offline |
+| --- | --- | --- |
+| <img src="docs/evidence/supervisor-publication.png" alt="Supervisor publishing a shift" width="200"> | <img src="docs/evidence/task-assigned.png" alt="A task assigned to a staff member" width="200"> | <img src="docs/evidence/task-completion-reviewed.png" alt="A delayed task completion marked reviewed" width="200"> |
+
+The supervisor also accepts or excludes offline punches in **Clock review** (**Accept both punches**, **Exclude both punches**, **Exclude this punch**) and approves or returns weekly timesheets. A supervisor can never approve their own time.
+
+### Payroll reader (administrator): read the approved week and its file
+
+| Approved week | Approved CSV |
 | --- | --- |
-| Web frontend / API | None yet. TeamFlow is a standalone app with its own API (`server/`) |
-| Planned directory integration | [commercehub-frontend](https://github.com/gopichand-retail-apps/commercehub-frontend) · [commercehub-backend](https://github.com/gopichand-retail-apps/commercehub-backend) |
+| <img src="docs/evidence/timesheet-approved.png" alt="Approved weekly timesheet, revision 1" width="200"> | <img src="docs/evidence/timesheet-export.png" alt="Approved CSV with the elapsed milliseconds column" width="200"> |
 
-TeamFlow is a standalone mobile app in the [gopichand-retail-apps](https://github.com/gopichand-retail-apps) portfolio. None of the ten retail systems owns staff scheduling or time, so TeamFlow ships its own TypeScript API and PostgreSQL database. A connected mode that reads businesses, locations and memberships from CommerceHub is planned, not live.
+The administrator sees approved revisions only. The CSV is named for the frozen revision (`teamflow-2026-11-16-r1.csv`) and its last column is elapsed milliseconds, which sum to the approved total.
 
-TeamFlow lets a supervisor publish a shift and a staff member view the confirmed assignment, clock in and out, and send offline observations for review. Weekly timesheets use independent approval, versioned corrections and approved CSV. Staff can start and complete assigned tasks. Supervisors can reassign tasks and review delayed completions. The local app runs on Windows with a private PostgreSQL cluster, a loopback API and a native Android development build. Use fictional business, account and location names.
+> **About these images.** All eight were captured on the Android 15 emulator on November 24–27, 2026. They show the screens as built then. The review-state filter on Timesheets (**All**, **Submitted**, **Returned**, **Approved**), the **Accept both punches** and **Exclude** controls in Clock review, and the connected sign-in buttons were added or changed later and have no new device captures. The earlier supervisor clock-review image (`docs/evidence/clock-supervisor-review.png`) shows a single **Mark reviewed** button that the current source no longer has, so it is not used here. [Evidence index](docs/RELEASE-EVIDENCE.md)
 
-**Version** 0.1.0 · **Targets** Android and iOS · **Scope** TF-01 scheduling, TF-02 timeclock, TF-03 timesheets and TF-04 tasks.
+## Services
 
-## Stack
-
-- **Mobile:** React Native 0.88, Expo SDK 58 (development client), TypeScript 6, React Navigation 7, TanStack Query 5, expo-sqlite (offline queue), expo-secure-store, Temporal polyfill
-- **API:** Node.js 24 running TypeScript directly, node-postgres, Zod 4
-- **Database:** PostgreSQL 18 with `btree_gist` and row-level policies
-- **Tooling:** Biome, Node.js test runner with coverage gates
-
-## Screenshots
-
-| Administrator setup | Supervisor publication | Staff Today | Clock in (online) |
+| Service | Address | Owner and start | Needed for |
 | --- | --- | --- | --- |
-| <img src="docs/evidence/administrator-setup.png" alt="Administrator setup" width="200"> | <img src="docs/evidence/supervisor-publication.png" alt="Supervisor publishing a shift" width="200"> | <img src="docs/evidence/staff-today.png" alt="Staff Today screen" width="200"> | <img src="docs/evidence/clock-staff-online.png" alt="Staff clocking in online" width="200"> |
+| PostgreSQL 18 (dedicated cluster) | `127.0.0.1:5753` | You, with `tools/local-db.ps1` | Every record. Nothing works without it. |
+| TeamFlow API (Node 24) | `http://127.0.0.1:5751` | You, with `npm.cmd run api` | The app and every check |
+| Metro (Expo dev server) | `127.0.0.1:5752` | You, with `npm.cmd start` | The development app on a device or emulator only |
+| Release rehearsal PostgreSQL and API | `127.0.0.1:5757` and `127.0.0.1:5758` (TLS) | Only the release rehearsal | Not needed for local use |
 
-| Offline clock observation | Timesheet approved | Task assigned | Task completion reviewed |
-| --- | --- | --- | --- |
-| <img src="docs/evidence/clock-staff-offline.png" alt="Offline clock observation" width="200"> | <img src="docs/evidence/timesheet-approved.png" alt="Approved weekly timesheet" width="200"> | <img src="docs/evidence/task-assigned.png" alt="Assigned task" width="200"> | <img src="docs/evidence/task-completion-reviewed.png" alt="Reviewed task completion" width="200"> |
+Everything binds to loopback. Before you start anything, probe the port with `node tools/probe-port.mjs <port>`. Exit code 0 means free. If a port is occupied, something else owns it: do not stop it. Use a different port only through the documented setting `TEAMFLOW_API_PORT`.
 
-More evidence: [Timeclock](docs/RELEASE-EVIDENCE.md#android-timeclock-witness) · [Timesheets](docs/RELEASE-EVIDENCE.md#android-timesheet-witness) · [Tasks](docs/RELEASE-EVIDENCE.md#android-task-witness) · [Android APK and verification](docs/RELEASE-EVIDENCE.md)
+## Configuration
 
-## Run locally
+Local settings live in `.local/connection.env`, which `tools/local-db.ps1` writes. [`.env.example`](.env.example) shows the shape. Never commit the real file.
 
-Prerequisites are Node 24.15.0 with npm 11.12.1, PostgreSQL 18.7 with `btree_gist`, JDK 17, Android SDK 37, CMake 3.31.6 and NDK 27.1.12297006. Use the workspace Node or an equivalent local installation. Download/install dependencies locally. [Platform support](docs/DEVICE-COMPATIBILITY.md) · [Tool sources and cost](docs/INFRASTRUCTURE-AND-COST.md)
+| Setting | Meaning | Who holds it |
+| --- | --- | --- |
+| `TEAMFLOW_DATABASE_URL` | The API's restricted login (`teamflow_app`). No schema changes, no row-security bypass. | API process |
+| `TEAMFLOW_MIGRATION_URL` | The schema owner (`teamflow_migrator`). Used by `migrate` and `bootstrap` only. | Operator terminal |
+| `TEAMFLOW_API_PORT` | API port. Default 5751. | API process |
+| `TEAMFLOW_TEST_DATABASE_ADMIN_URL`, `TEAMFLOW_TEST_DATABASE_URL` | Let tests create and drop disposable `teamflow_test_*` databases. | Test runs |
+
+A release build adds `TEAMFLOW_RELEASE_*` settings, including `TEAMFLOW_RELEASE_IDENTITY` (`password` or `federated`). See [the runtime example](deploy/runtime.env.example), [the Android example](deploy/android.env.example) and [build and release](docs/07-MOBILE-BUILD-AND-RELEASE.md).
+
+## Startup order
+
+1. **Database.** `tools/local-db.ps1` starts the dedicated cluster.
+2. **Schema.** `npm.cmd run migrate` applies the versioned migrations. The API refuses to report ready unless the schema is exactly the version it expects (8).
+3. **API.** `npm.cmd run api`.
+4. **Health check.** `GET http://127.0.0.1:5751/healthz` must return `{"ready":true}`. It returns 503 if the schema version is wrong.
+5. **First administrator.** `npm.cmd run bootstrap` prints a one-time setup code that lasts 15 minutes.
+6. **App.** Metro, then the development client. Enter the code in the app's first-administrator form.
+
+Stop in reverse order. Stop only what you started, and check the process command line before stopping a PID.
+
+## Tested first-run command sequence
+
+Run from the repository root in PowerShell with Node 24.15.0 on the path. On December 5, 2026, steps 2 to 5 were run end to end against the existing dedicated cluster, then the development database was returned to empty.
 
 ```powershell
 npm.cmd ci
 powershell.exe -NoProfile -File tools/local-db.ps1 -PgBin '<local PostgreSQL bin directory>'
-npm.cmd run api
+npm.cmd run migrate        # prints: TeamFlow schema v8 is ready.
+npm.cmd run api            # prints: TeamFlow API is ready at http://127.0.0.1:5751
+# second terminal
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:5751/healthz   # {"ready":true}
+npm.cmd run bootstrap      # prints: TeamFlow setup code (15 minutes): <one-time code>
 ```
 
-The database helper initializes a dedicated cluster once and maintains `.local/connection.env`. See [configuration](.env.example). API readiness is at `http://127.0.0.1:5751/healthz`. In a second terminal run `npm.cmd run bootstrap` and enter the one-time code directly in the app. [Onboarding walkthrough](docs/REAL-DATA-ONBOARDING.md)
+The setup code worked once. A second use of the same code was refused with `INVALID_CODE`. The administrator then signed in and read `/v1/me` (role `admin`, the new business and its first location) and an empty `/v1/roster`. `npm.cmd ci` and the first-time cluster initialization were not repeated in that run, so a machine with no cluster yet needs the [onboarding steps](docs/REAL-DATA-ONBOARDING.md) as well.
 
-### Android
+## What happens when the connection drops
+
+| You do | What the device does | What the server does later |
+| --- | --- | --- |
+| Clock in or out with no connection | Saves the punch encrypted in SQLite with its capture time and a random operation key | Receives it with that key, keeps the device time and the server receipt time separately, and queues it for a supervisor |
+| Complete a task with no connection | Saves the completion note the same way | Applies it to the revision you held, even if the task was reassigned meanwhile, and shows the supervisor both |
+| Create a task and lose the reply | Keeps the request and its key until you choose **View created task** or clear it | Returns the original task, never a second one, for the same key |
+| Sign out with work waiting | Removes the session and shows counts in **Account**. The queue stays encrypted for you. | Nothing. A different person who signs in on that phone sees none of it and cannot submit it. |
+| Your access is revoked | The next read, approval or replay is refused and protected screens are cleared | Revoked members are refused with 401, including exact retries |
+
+Offline time becomes payable only after a supervisor accepts it. A duplicate delivery never adds hours. [Offline-to-export walkthrough](docs/03-ARCHITECTURE.md#7-walkthrough-one-offline-punch-to-an-approved-csv)
+
+## Sign-in modes
+
+| Mode | Who proves identity | When to use |
+| --- | --- | --- |
+| Password (original) | TeamFlow, with operator-created accounts and one-time codes | Local development and the Android witnesses |
+| Connected (`federated`) | Supabase Auth, with Google, Microsoft, Apple or Facebook configured by the owner | A hosted pilot after the owner-side setup below |
+
+In connected mode the administrator adds each person in advance, or issues a one-time link code. The app shows a button only for providers its build configured. Public sign-up is closed at the issuer and in the app, and an email address or domain never grants access. A person with a valid provider login but no link sees "not provisioned" and nothing else. [Connected sign-in contract](docs/04-DATA-AND-API-CONTRACTS.md#connected-sign-in) · [Security](docs/05-SECURITY-AND-PERMISSIONS.md)
+
+## Available and proposed integrations
+
+| Integration | Status | Plain meaning |
+| --- | --- | --- |
+| TeamFlow's own API and PostgreSQL | **Available** | The only data source today. Schedules, time, timesheets and tasks live here. |
+| Password sign-in | **Available** | Works locally and on the signed rehearsal build. |
+| Supabase Auth sign-in with four providers | **Built and tested against a synthetic issuer. Not connected to anything real.** | No Supabase project, provider registration or real-device callback exists yet. The owner must create them. |
+| Neon PostgreSQL | **Qualification tooling built and run on local PostgreSQL. No Neon project exists.** | `tools/check-database.ts` tells the owner whether a chosen Neon database is safe to use. |
+| CommerceHub staff directory | **Proposed only** | TeamFlow does not call CommerceHub and CommerceHub has no such API. The shape is in [data contracts](docs/04-DATA-AND-API-CONTRACTS.md#connected-sign-in), for the CommerceHub owner to accept or change. |
+| RetailFlow, StockSync, FulfillOps | **Not integrated** | They own sales, inventory and fulfillment. TeamFlow does not read them. |
+
+## Next retail improvement
+
+**Missed-punch requests.** Today a forgotten clock-out can only be fixed by a correction inside a recorded interval, or by a supervisor accepting or excluding what was captured. A store manager needs the member to ask, and a different supervisor to approve, an interval that was never captured, with a reason, a limit and a frozen revision. That removes the most common reason payroll waits on a phone call. It needs three owner decisions first (who may add uncaptured time, how far back, and how much), then migration 009 and the same invariant tests used for the offline path. Reminders (TF-05) stay on the [backlog](docs/09-IMPLEMENTATION-BACKLOG.md).
+
+## Run the app on a device
+
+Prerequisites are Node 24.15.0 with npm 11.12.1, PostgreSQL 18 with `btree_gist`, JDK 17, Android SDK 37, CMake 3.31.6 and NDK 27.1.12297006. [Platform support](docs/DEVICE-COMPATIBILITY.md) · [Tool sources and cost](docs/INFRASTRUCTURE-AND-COST.md)
 
 ```powershell
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
@@ -58,11 +139,9 @@ adb -s <test-emulator> reverse tcp:5752 tcp:5752
 npm.cmd start
 ```
 
-Open the local development server from the TeamFlow dev launcher, or open the `teamflow-dev` app using the Expo development-client URL printed by the CLI. Use the QA emulator serial for every ADB command. The APK above targets x86_64. [Native build and cleanup](docs/07-MOBILE-BUILD-AND-RELEASE.md)
+Use the dedicated TeamFlow emulator serial for every ADB command and never touch another app's emulator. The APK targets x86_64. [Native build and cleanup](docs/07-MOBILE-BUILD-AND-RELEASE.md)
 
-### iOS
-
-On a compatible Mac with Xcode 26.4 or later, run `npm ci`, generate iOS sources with `npx expo prebuild --platform ios --no-install`, and use `npx expo run:ios --port 5752` for a locally installed simulator build. The simulator needs the TeamFlow API on its host loopback. Windows can export the iOS JavaScript bundle. See the [release evidence](docs/RELEASE-EVIDENCE.md) for verified platforms.
+On a Mac with Xcode 26.4 or later, generate iOS sources with `npx expo prebuild --platform ios --no-install` and run `npx expo run:ios --port 5752`. Windows can only export the iOS JavaScript bundle. Verified platforms are in the [release evidence](docs/RELEASE-EVIDENCE.md).
 
 ## Verification
 
@@ -71,20 +150,26 @@ npm.cmd run typecheck
 npm.cmd run lint
 npm.cmd run format:check
 npm.cmd run check:content
-npm.cmd test
-npm.cmd run coverage
+npm.cmd run coverage          # full tests with 90% line, branch and function gates
 npm.cmd audit --omit=dev
 ```
 
-Tests require the dedicated PostgreSQL cluster. They use randomly named, disposable databases and ephemeral loopback API ports. [Acceptance evidence](docs/06-TEST-AND-ACCEPTANCE.md) · [Requirements matrix](docs/REQUIREMENTS-TRACEABILITY.md)
+Tests need the dedicated PostgreSQL cluster. They create randomly named disposable databases and ephemeral loopback ports. To run only the offline-to-export proof:
 
-## Source
+```powershell
+node --env-file=.local/connection.env --test --test-concurrency=1 tests/offline-export.test.ts
+```
 
-- `src/` contains the Expo native UI, runtime response schemas and shared time rules.
-- `server/` contains the v1 HTTP API, local identity, workforce directory and versioned commands.
-- `migrations/` contains the PostgreSQL schema and row policies.
-- `tests/` covers local identity, scope, publication, timeclock, timesheets, task reconciliation and concurrent writes.
+To qualify a database for release (works for any PostgreSQL provider, including Neon): `node --env-file=<private release.env> tools/check-database.ts`. [Acceptance evidence](docs/06-TEST-AND-ACCEPTANCE.md) · [Requirements matrix](docs/REQUIREMENTS-TRACEABILITY.md) · [Release evidence and owner actions](docs/RELEASE-EVIDENCE.md)
 
-[Start here](docs/00-START-HERE.md) · [Architecture](docs/03-ARCHITECTURE.md) · [Current handoff](docs/10-PROGRESS-AND-HANDOFF.md)
+## Source map
+
+- `src/` is the Expo native app: screens in `src/features/`, offline outbox and sessions in `src/data/`, shared schemas and time rules in `src/domain/`.
+- `server/` is the HTTP API, identity, federation, directory, timeclock, timesheets, tasks and the database check.
+- `migrations/` is the PostgreSQL schema and row policies, versions 1 to 8.
+- `tests/` holds the real-PostgreSQL suites and the Node-side device-outbox harness.
+- `tools/` holds local database, qualification and Android witness helpers. `deploy/` holds release examples and the migration 008 rollback.
+
+[Start here](docs/00-START-HERE.md) · [Architecture](docs/03-ARCHITECTURE.md) · [Data and API](docs/04-DATA-AND-API-CONTRACTS.md) · [Current handoff](docs/10-PROGRESS-AND-HANDOFF.md)
 
 TeamFlow uses open-source Expo, React Native, PostgreSQL and their pinned dependencies. Original app art is in `assets/`. Distribution, permanent application IDs and a project license remain owner decisions.

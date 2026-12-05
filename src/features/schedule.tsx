@@ -1,12 +1,12 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
-import { useInfiniteQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { FlatList, Pressable, Text, View } from "react-native"
 import { api } from "../data/api"
 import { ClockCard } from "./clock/clock-card"
 import { useTasks } from "./tasks/data"
 import { useAccess } from "../data/session"
-import { type Shift, shiftPage } from "../domain/contracts"
+import { type Shift, shift, shiftPage } from "../domain/contracts"
 import { scheduleWindow } from "../domain/time"
 import type { Routes } from "../navigation"
 import { text } from "../shared/content"
@@ -96,13 +96,12 @@ function ScheduleLinks({
 }
 
 export function TodayScreen({ navigation }: NativeStackScreenProps<Routes, "Today">) {
-  const { user } = useAccess()
-  const zone = user.locations[0]?.zone ?? "UTC"
-  const { from, to } = scheduleWindow(zone, 0, 14)
-  const result = useShifts(from, to)
-  const next = result.data?.pages
-    .flatMap((page) => page.shifts)
-    .find((shift) => shift.status === "published" && Date.parse(shift.endsAt) > Date.now())
+  const { user, token } = useAccess()
+  const result = useQuery({
+    queryKey: ["schedule", "next"],
+    queryFn: ({ signal }) => api("/v1/shifts/next", shift.nullable(), { token, signal }),
+  })
+  const next = result.isError ? undefined : (result.data ?? undefined)
   return (
     <Page>
       <Copy kind="muted">{user.business.name}</Copy>

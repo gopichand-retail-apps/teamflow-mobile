@@ -1,7 +1,6 @@
 import type { z } from "zod"
 import { failure } from "../domain/contracts"
-
-const localOrigin = "http://127.0.0.1:5751"
+import { apiOrigin } from "./environment"
 
 export class ApiError extends Error {
   readonly code: string
@@ -26,16 +25,17 @@ type Options = {
 }
 
 export async function api<T>(path: string, schema: z.ZodType<T>, options: Options = {}): Promise<T> {
-  if (!__DEV__) throw new ApiError("NETWORK", 0)
+  if (!apiOrigin) throw new ApiError("NETWORK", 0)
   const controller = new AbortController()
   const abort = () => controller.abort()
   options.signal?.addEventListener("abort", abort, { once: true })
   if (options.signal?.aborted) abort()
   const timer = setTimeout(abort, 5500)
   try {
-    const response = await fetch(`${localOrigin}${path}`, {
+    const response = await fetch(`${apiOrigin}${path}`, {
       method: options.body === undefined ? "GET" : "POST",
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      redirect: "error",
       signal: controller.signal,
       headers: {
         Accept: "application/json",
@@ -44,7 +44,7 @@ export async function api<T>(path: string, schema: z.ZodType<T>, options: Option
         ...(options.operationId ? { "Idempotency-Key": options.operationId } : {}),
       },
     })
-    const json: unknown = await response.json()
+    const json: unknown = await response.json().catch(() => undefined)
     if (!response.ok) {
       const error = failure.safeParse(json)
       throw new ApiError(

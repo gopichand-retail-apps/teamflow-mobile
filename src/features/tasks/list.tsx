@@ -1,6 +1,7 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
 import { useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { Alert } from "react-native"
 import { useCommand } from "../../data/commands"
 import { settlePunch } from "../../data/clock-outbox"
 import { useAccess } from "../../data/session"
@@ -9,7 +10,8 @@ import { type Task, taskConflict, type TaskConflict } from "../../domain/tasks"
 import type { Routes } from "../../navigation"
 import { errorText, text } from "../../shared/content"
 import { Action, Busy, Copy, Feedback, Field, Page, Panel } from "../../shared/ui"
-import { queueKey, useTaskConflicts, useTaskQueue, useTasks } from "./data"
+import { queueKey, refreshTaskDelivery, useTaskConflicts, useTaskQueue, useTasks } from "./data"
+import { flushTaskQueue } from "../../data/task-sync"
 
 export function taskTime(value: string, zone: string) {
   return new Intl.DateTimeFormat("en", {
@@ -101,8 +103,31 @@ function TaskGroup({ day, items, open }: { day: string; items: Task[]; open: (id
 
 function Pending() {
   const client = useQueryClient()
+  const { token, user } = useAccess()
   const { scope, entries, error } = useTaskQueue()
   const [failure, setFailure] = useState<Error>()
+  const [syncing, setSyncing] = useState(false)
+  const syncingRequest = useRef<AbortController | undefined>(undefined)
+  useEffect(() => () => syncingRequest.current?.abort(), [])
+
+  async function sync(scope: string) {
+    if (syncingRequest.current) return
+    const request = new AbortController()
+    syncingRequest.current = request
+    setSyncing(true)
+    setFailure(undefined)
+    try {
+      await flushTaskQueue(scope, token, request.signal)
+    } catch (error) {
+      if (!request.signal.aborted) setFailure(error instanceof Error ? error : new Error())
+    } finally {
+      if (!request.signal.aborted) {
+        await refreshTaskDelivery(client, scope)
+        setSyncing(false)
+      }
+      syncingRequest.current = undefined
+    }
+  }
   async function discard(scope: string, operationId: string) {
     setFailure(undefined)
     try {
@@ -115,17 +140,30 @@ function Pending() {
   return (
     <>
       <Feedback error={error ?? failure} />
+      {scope && entries.data?.some((entry) => !entry.rejected) && (
+        <Action kind="secondary" label={text("task.sync")} disabled={syncing} onPress={() => void sync(scope)} />
+      )}
       {entries.data?.map((entry) => (
         <Panel key={entry.operationId}>
           <Copy kind={entry.rejected ? "error" : "warning"}>
             {entry.rejected ? errorText(entry.rejected) : text("task.pending")}
           </Copy>
+          <Copy kind="muted">{taskTime(entry.value.completion.capturedAt, user.locations[0]?.zone ?? "UTC")}</Copy>
           {entry.value.completion.note && <Copy>{entry.value.completion.note}</Copy>}
           {entry.rejected && scope && (
             <Action
               kind="secondary"
               label={text("task.clearRejected")}
-              onPress={() => void discard(scope, entry.operationId)}
+              onPress={() =>
+                Alert.alert(text("task.clearRejected"), text("task.rejectedDiscard"), [
+                  { text: text("common.dismiss"), style: "cancel" },
+                  {
+                    text: text("task.clearRejected"),
+                    style: "destructive",
+                    onPress: () => void discard(scope, entry.operationId),
+                  },
+                ])
+              }
             />
           )}
         </Panel>
