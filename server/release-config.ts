@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { isIP } from "node:net"
 import { releaseOrigin } from "../config/release.cjs"
+import { type FederationSettings, federationSettings } from "./federation.ts"
 
 type Environment = Record<string, string | undefined>
 
@@ -85,4 +86,32 @@ export function releaseHttpSettings(env: Environment) {
       minVersion: "TLSv1.2" as const,
     },
   }
+}
+
+export type IdentitySettings = { passwords: boolean; federation?: FederationSettings }
+
+/**
+ * Release servers must say how people prove who they are. There is no default, so a connected release cannot start
+ * by accident with password sessions open, and a password release cannot start with a half-configured issuer.
+ * Local development keeps passwords and adds the issuer only when one is configured.
+ */
+export function releaseIdentitySettings(env: Environment): IdentitySettings {
+  const profile = releaseProfile(env)
+  const mode = env.TEAMFLOW_RELEASE_IDENTITY
+  if (mode === "password") {
+    if (env.TEAMFLOW_FEDERATION_ISSUER) {
+      throw new Error("Remove TEAMFLOW_FEDERATION_ISSUER or set TEAMFLOW_RELEASE_IDENTITY to federated.")
+    }
+    return { passwords: true }
+  }
+  if (mode === "federated") {
+    return { passwords: false, federation: federationSettings(env, { loopbackHttp: profile === "rehearsal" }) }
+  }
+  throw new Error("Set TEAMFLOW_RELEASE_IDENTITY to password or federated.")
+}
+
+export function localIdentitySettings(env: Environment): IdentitySettings {
+  return env.TEAMFLOW_FEDERATION_ISSUER
+    ? { passwords: true, federation: federationSettings(env, { loopbackHttp: true }) }
+    : { passwords: true }
 }

@@ -1,6 +1,6 @@
 # Release evidence
 
-For the latest signed artifact and release gates, see the [V7 Android release rehearsal](#november-2930-2026-v7-android-release-rehearsal). Earlier development evidence follows. Review [commands](07-MOBILE-BUILD-AND-RELEASE.md) and the [device matrix](DEVICE-COMPATIBILITY.md) for platform boundaries.
+For the latest verification, see [December 5, 2026: connected identity and the offline-to-export proof](#december-5-2026-connected-identity-and-the-offline-to-export-proof). For the latest signed artifact and release gates, see the [V7 Android release rehearsal](#november-2930-2026-v7-android-release-rehearsal). Earlier development evidence follows. Review [commands](07-MOBILE-BUILD-AND-RELEASE.md) and the [device matrix](DEVICE-COMPATIBILITY.md) for platform boundaries.
 
 ## Build and install
 
@@ -221,3 +221,90 @@ With `adb -s emulator-5612 shell settings put system font_scale 2.0`, the signed
 | Hosted staging | Operator approves an eligible zero-incremental-cost environment and actual available quotas. Rehearse provider backup, expiry and grant loss on the hosted service. Verify login and sync from an ordinary network. |
 | Play test track | Release owner confirms permanent ID, Play record, version history, upload-key custody and both certificate fingerprints. Verify intended-track ARM64 installation and upgrade, TalkBack, signed-device permissions and the release workflow. |
 | Play publication | Operator approves support ownership, retention, deletion-request route and public privacy and support URLs. Complete Data safety, reviewer access and account-specific testing in Play Console. No Play track or production publication has been run. |
+
+## December 5, 2026: connected identity and the offline-to-export proof
+
+**Scope.** One retail task proved end to end (an offline observation to an approved weekly export), a new review-state filter that cannot change an approved week, a connected sign-in profile (Supabase Auth issuer, four providers, explicit link), and database qualification for Neon. **Everything here ran against synthetic data on loopback. No cloud resource, provider account or real device was used.** [Handoff and gap table](10-PROGRESS-AND-HANDOFF.md#december-5-2026-intake-connected-identity-and-the-offline-to-export-proof)
+
+### Revision, inputs and environment
+
+| Item | Value |
+| --- | --- |
+| Branch and base | `teamflow/connected-identity-and-offline-export` at reviewed commit `88a914e084840065b395e5b799a914eff813bfce`, started from `teamflow/pending-work-and-review-pagination`. `git fetch origin --prune` found `origin/main` at `0d1d4c8`, already an ancestor, so nothing was merged. |
+| Working tree | **Uncommitted.** 37 tracked files modified and 30 untracked files added, counting these documents. `git diff --shortstat` reported 1,466 insertions and 137 deletions for tracked files. Nothing was committed, pushed, deployed or provisioned. |
+| Universal standard | Owner copy v2.6.3, 71,706 bytes, SHA-256 `c328b3eca16ca6957755c638aacdf9b9278d52eb2e7eeccd9965fe111375cceb`. The repository copy is v2.6.2 and was not edited. |
+| Machine | Windows 11 Home 10.0.26300, Node 24.15.0, npm 11.12.1, PostgreSQL 18.7 on `127.0.0.1:5753` (disposable `teamflow_test_*` databases and a dedicated local cluster) and a separate TLS rehearsal cluster on `127.0.0.1:5757` |
+| Ports | 5751 (API), 5752 (Metro), 5753 (PostgreSQL), 5757 (rehearsal TLS) and 5758 (rehearsal API) were probed with `node tools/probe-port.mjs` before use. Only services started for this work were stopped. |
+| Dataset | Synthetic businesses, locations and people created by the tests. The rehearsal data were the existing v7 rehearsal fixture (24 tables, 185 rows). The persistent development database was empty before and after. |
+
+### Commands and outcomes
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static | `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run format:check`, `npm.cmd run check:content` | All passed (exit 0) |
+| Full tests and coverage | `npm.cmd run coverage` (equals `node --env-file-if-exists=.local/connection.env --test --test-concurrency=1 --experimental-test-coverage ... --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-functions=90 tests/*.test.ts`) | **74 passed, 0 failed, 0 skipped**, 81.1 s. Covered server and domain files: **98.34% lines, 93.40% branches, 98.83% functions**. Gates (90%) passed. Mobile UI, statement and changed-line coverage are not measured by this report. |
+| Offline-to-export proof | `node --env-file=.local/connection.env --test --test-concurrency=1 tests/offline-export.test.ts` | Passed (part of the 74) |
+| Review filter | `... tests/review-filter.test.ts` | Passed (part of the 74) |
+| Device outbox | `... tests/device-outbox.test.ts` | Passed (part of the 74) |
+| Connected identity | `... tests/connected-signin.test.ts tests/federation-access.test.ts tests/federation-verifier.test.ts tests/federation-client.test.ts tests/issuer-check.test.ts tests/roster-projection.test.ts` | Passed (part of the 74) |
+| Database qualification and rollback | `... tests/database-check.test.ts tests/migration-rollback.test.ts` | Passed (part of the 74) |
+| Database qualification on the rehearsal TLS cluster | `node --env-file=<private rehearsal release.env> tools/check-database.ts` | Before migration 008: 11 of 12 passed, and only `schema version: schema v7, expected v8` failed, as expected. After migration 008: **All 12 checks passed** (PostgreSQL 18, TLS in use, no elevated runtime role, 15 tables with policies, scope and timeouts and advisory locks empty after commit and rollback on one connection, `btree_gist` with 2 exclusion constraints, no prepared statements, listeners or temporary tables, no pooling hazards). A negative control that named the owner login as the runtime login was refused. |
+| Migration 008 and rollback rehearsal | Migrate, roll back with `deploy/rollback-008.sql`, migrate again on the rehearsal database | Fingerprint `125bca7fa6ec69f4` (SHA-256 of every row of the 24 pre-existing tables, 185 rows) was identical at v7, after migration 008 (v8), after rollback (v7) and after migrating again (v8). Total elapsed 191 ms. The rehearsal was the one place rollback was exercised on data. A test shows the rollback refuses once an identity link, a link code or a password-less member exists. |
+| First-run sequence | `npm.cmd run migrate`, `npm.cmd run api`, `GET /healthz`, `npm.cmd run bootstrap`, then bootstrap and sign-in over HTTP | `TeamFlow schema v8 is ready.`, `TeamFlow API is ready at http://127.0.0.1:5751`, `{"ready":true}`, a 43-character one-time setup code. Reusing the code returned `400 INVALID_CODE`. `/v1/me` returned the new business, role `admin` and one location. The API process was verified by its command line and stopped, and the development database was truncated back to 0 businesses at schema 8. |
+| Mobile bundles | `expo export --platform android --platform ios --max-workers 2 --output-dir .local/bundles-v8-final` with `EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1` | Passed. See hashes. iOS native build and runtime still need a Mac. |
+| Secret scan | Gitleaks 8.30.1 `dir <fresh copy of git ls-files -co --exclude-standard> --redact` (193 files, about 1.06 MB), `git . --redact --log-opts=--all`, and a positive and a negative control | **0 findings** in the source copy and in the available commit history. The planted-secret control found 1 and the clean control found 0. An earlier scan of this work found 4 matches on publishable-key-shaped strings in test files. The tests now build those samples from a repeating pattern, and the rescan was clean. Git-ignored files such as `.local` private settings were outside the scan. |
+| Dependency audit | `npm.cmd audit --omit=dev --json` and `npm.cmd audit --json` | **4 advisories** (3 high, 1 critical): `expo` 58.0.24–58.0.26 (direct), `@expo/fingerprint`, `minimatch` 7.4.0–11.0.7 and `cross-spawn` 7.0.0–7.1.0. All are build-tool dependencies. Upgrading `expo` to 58.1.1 or later is reported as the non-major fix. **Not applied**, because it changes the native toolchain. Earlier records of zero advisories were correct when written. |
+
+### What the invariant tests prove
+
+| Invariant | How it is checked | Negative control |
+| --- | --- | --- |
+| 2 online h + 3 offline h = 5 approved h = CSV duration, across the November (169-hour week) and March (167-hour week) DST changes | The frozen revision's elapsed milliseconds are recomputed with PostgreSQL arithmetic through a separate owner connection and compared with the API total and the CSV elapsed column. A 2-hour wall-clock pair that is 3 elapsed hours is stored as 3. | The same test would fail if payable time used wall-clock difference |
+| Replaying delayed punches changes nothing | Same key and fresh key after acceptance, approval and export. Ledger counts, totals, revision and CSV bytes are compared before and after. | A fresh-key duplicate surfaces for review and `OBSERVATION_OVERLAP` blocks accepting it |
+| Different approver required | The review row's reviewer is compared with the employee. A member who is both employee and supervisor is refused on their own week. | `403 FORBIDDEN` |
+| Frozen revisions preserved | A later accepted pair creates revision 2 as `submitted`. The administrator still reads revision 1 and exports identical bytes. Exporting revision 2 is refused. | `404 NOT_FOUND` |
+| Retried task creation counts once | Same key returns the original task. A new submission is a new task. | Covered by the earlier task-recovery regression |
+| Sign-out with queued work, then another member | The real outbox module runs under Node with fakes for only SQLite, Crypto and SecureStore. The second member sees and submits zero of the first member's rows. | Mutations that drop the member from the scope or unbind rows from their operation each fail the test |
+| Revoked member denied on read, approval and replay | A revoked reviewer is refused on the next read, approval and exact replay with no new decision. A lost site grant refuses replay. | A reviewer who still holds the grant is unaffected |
+| Review filter | Each filter equals a SQL count. Cursors are bound to their filter. An approved week, its revisions, review row, audit trail and export bytes are identical before and after filtering. | A mutation that ignores the filter fails the test |
+| Shared agreement fixture | One subject maps to member M with store A and no store B. Store B is refused. Revoking A fails the next privileged operation and its replay. | Both cases assert the exact status and code |
+
+One defect was found and fixed: the outbox bound counted the whole device, so a member who signed out with a full queue locked the next member out. One flaky test was fixed by widening a polling window from 1.5 s to 15 s without weakening its assertion. Both are in the [handoff](10-PROGRESS-AND-HANDOFF.md).
+
+Coverage below the 95% critical-module branch target, for follow-up: `http.ts` 79.22%, `release-config.ts` 81.82%, `migrate.ts` 82.35%, `clock-store.ts` 86.21%, `db.ts` 87.50%, `credentials.ts` and `failure.ts` 88.89%, `timesheet-routes.ts` 89.80%, `database-check.ts` 90.48%, `directory.ts` 90.91%, `tasks.ts` 94.12%, `timeclock.ts` 94.44% and `contracts.ts` 60.00%. Several are untouched by this work.
+
+### Hashes
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `migrations/008_identity_links.sql` | `0a8a7e035ce8038ae17798560dedada3f278cbc6a82680a97dfac08069abba1d` |
+| `deploy/rollback-008.sql` | `357e376045f3648cc3cc8a2a5665f2063a016b938d6b77d841bbb0ff4f1439cb` |
+| `tools/check-database.ts` | `10fb67765cdf6225685536f68aed3c387d5440607975f50b54241b5eee94d828` |
+| `tools/check-issuer-settings.ts` | `22967572de1947588afd6d98d73b50741605f4778cc371c6c95d617dfe24cc9b` |
+| Android Hermes bundle `index-c832cd47817e37494eadc46e093f8274.hbc`, 3,469,186 bytes | `029f408d9ba9529c4d3fb87dfbd62a29f6750d833922cbbf71465a1f2d354309` |
+| iOS Hermes bundle `index-e360721a838642910b9a418c3e18dccf.hbc`, 3,469,986 bytes | `53e1bf2ee7f6c24a89fe5225074a7afdbea04f639f4dc562ce51b68014c892c3` |
+
+These are JavaScript build artifacts, not signed packages. No APK or AAB was built in this work, so the V7 signed artifacts above are unchanged and do not contain this work.
+
+### Not run, and why
+
+- **Release database witness.** `tools/release-db-witness.ts` was not re-run. It needs a fresh empty `teamflow_rehearsal` database, and creating one required the rehearsal cluster's administrator secret. The permission system declined that read, and I did not retry or work around it. Its last passing run is the November 30 entry above, against schema v7. `tools/check-database.ts` and the migration rehearsal on the existing rehearsal database stand in for part of it.
+- **Android and iOS device or emulator witnesses.** No new device capture was made, so the Timesheets filter, the Accept/Exclude clock review controls and connected sign-in have no new screenshots. The README uses the eight existing captures from November 24–27 and says so.
+- **Real providers, Supabase and Neon.** Tests use a synthetic issuer with generated keys. No provider callback, redirect, cancellation or expiry was exercised against a real provider, and no Neon database was qualified.
+- **CommerceHub.** No CommerceHub file was changed and nothing there was contacted. The workforce directory is a proposal.
+
+### Owner actions and open gates for connected release
+
+| Prerequisite | Owner | Acceptance check |
+| --- | --- | --- |
+| Create a Supabase project for staging and another for production. Turn off new user sign-ups and anonymous sign-ins. | Owner | `node tools/check-issuer-settings.ts` exits 0 for the project (public key only, no service key) |
+| Register Google, Microsoft (Azure), Apple and Facebook applications and enable them in each project | Owner | A real sign-in with each provider reaches the app. Also test cancellation, an expired session, an unprovisioned first sign-in (ends at `NOT_PROVISIONED`) and a revoked member. |
+| Add `<application ID>://auth/callback` to each project's redirect allow-list and build with the four public inputs | Owner | A physical Android device completes the redirect. The build refuses a partial or secret-bearing input set. |
+| Decide on Supabase automatic identity linking and test two providers that share an email | Owner | Access follows only the subject the operator linked |
+| Create the Neon project and the `teamflow_migrator` and `teamflow_app` roles with SQL (not the console) | Owner | `tools/check-database.ts` passes on the pooled string and on the direct string |
+| Add `TEAMFLOW_RELEASE_IDENTITY` (`federated`) and `TEAMFLOW_FEDERATION_ISSUER` to the runtime settings | Owner | `/healthz` returns ready over HTTPS and password sign-in returns 404 |
+| Choose and qualify an API host. The $0 estimate covers only Neon and Supabase. | Owner | The release database witness passes through that host |
+| Re-run `tools/release-db-witness.ts` on a fresh rehearsal database | Owner with the rehearsal cluster secret | Witness output recorded in this file |
+| Upgrade Expo to 58.1.1 or later and rebuild | Owner | `npm.cmd audit` reports zero, and the native build and bundle exports pass |
+| Agree the staff-directory shape with the CommerceHub owner | CommerceHub owner | A written accepted contract. TeamFlow changes nothing before that. |
+| Approve retention, shared-device handling, deletion route and support ownership | Operating owner | Written approval before any real staff record |

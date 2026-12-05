@@ -1,6 +1,7 @@
 const { X509Certificate } = require("node:crypto")
 const { mkdirSync, readFileSync, writeFileSync } = require("node:fs")
 const path = require("node:path")
+const { connectedInputs } = require("./release.cjs")
 const {
   withAndroidManifest,
   withAppBuildGradle,
@@ -25,6 +26,14 @@ module.exports = (config, release) => {
           TEAMFLOW_ANDROID_APPLICATION_ID: release.applicationId,
           TEAMFLOW_ANDROID_VERSION_CODE: release.versionCode,
           TEAMFLOW_ANDROID_PREVIOUS_VERSION_CODE: release.previous,
+          ...(release.connected
+            ? {
+                [connectedInputs.issuer]: release.connected.issuer,
+                [connectedInputs.key]: release.connected.key,
+                [connectedInputs.providers]: release.connected.providers,
+                [connectedInputs.callback]: release.connected.callback,
+              }
+            : {}),
         }
       : {}
     const gradle = readFileSync(path.join(__dirname, "teamflow-release.gradle"), "utf8").replace(

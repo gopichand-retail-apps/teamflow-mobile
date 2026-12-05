@@ -3,6 +3,8 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack"
 import { Component, type ReactNode } from "react"
 import { Alert, StatusBar, useColorScheme } from "react-native"
 import { SafeAreaProvider } from "react-native-safe-area-context"
+import { connectedAuth } from "./data/connected"
+import { useConnectedFlow } from "./data/connected-flow"
 import { useSession, WorkspaceSession } from "./data/session"
 import { AccountScreen } from "./features/account"
 import { AuthScreen } from "./features/auth"
@@ -42,6 +44,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 function Root() {
   const session = useSession()
+  const connected = useConnectedFlow(session.signInConnected)
   const palette = useTheme()
   const dark = useColorScheme() === "dark"
   const access = session.access
@@ -134,7 +137,7 @@ function Root() {
       ) : (
         <Stack.Navigator>
           <Stack.Screen name="SignIn" options={{ title: text("app.name") }}>
-            {() => <AuthScreen onSignIn={session.signIn} />}
+            {() => <AuthScreen onSignIn={session.signIn} connected={connectedAuth ? connected : undefined} />}
           </Stack.Screen>
         </Stack.Navigator>
       )}

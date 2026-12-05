@@ -1,10 +1,12 @@
 import { useState } from "react"
 import { View } from "react-native"
 import { useCommand } from "../data/commands"
+import type { ConnectedFlow } from "../data/connected-flow"
 import { workspaceNoticeKey } from "../data/environment"
 import { bootstrapInput, enrollInput, sessionResult, signInInput } from "../domain/contracts"
 import { text } from "../shared/content"
 import { Action, Copy, Feedback, Field, Page, Panel, styles } from "../shared/ui"
+import { ConnectedSignIn } from "./connected-sign-in"
 
 type Mode = "sign-in" | "bootstrap" | "enroll"
 const initial = {
@@ -18,7 +20,18 @@ const initial = {
   zone: "America/Chicago",
 }
 
-export function AuthScreen({ onSignIn }: { onSignIn: (token: string) => Promise<void> }) {
+/** A connected build signs in through the issuer only. Everything else here is the password build. */
+export function AuthScreen({
+  onSignIn,
+  connected,
+}: {
+  onSignIn: (token: string) => Promise<void>
+  connected?: ConnectedFlow
+}) {
+  return connected ? <ConnectedSignIn flow={connected} /> : <PasswordAuth onSignIn={onSignIn} />
+}
+
+function PasswordAuth({ onSignIn }: { onSignIn: (token: string) => Promise<void> }) {
   const [mode, setMode] = useState<Mode>("sign-in")
   const [fields, setFields] = useState(initial)
   const [invalid, setInvalid] = useState<string[]>([])

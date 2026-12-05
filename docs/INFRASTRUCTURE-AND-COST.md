@@ -51,3 +51,66 @@ The deployable baseline is a single Node 24 process and a dedicated PostgreSQL d
 The local rehearsal uses existing hardware and $0 incremental services. A proposed pilot of 10 active people at 24 API requests each per shift uses about 240 requests per workday. At an assumed 12 PostgreSQL statements per request that is 2,880 statements per day. At a busy-hour assumption of 120 requests, that is about two requests per minute and 1,440 database statements per hour before health probes and retries. Measure scrypt login CPU, connection/statement usage, active compute duration, cold wake, storage, egress and encrypted backup costs on the selected service. These estimates do not establish provider eligibility or available quota.
 
 Cloudflare Workers and Neon remain candidates subject to the earlier compatibility and account gates. The tested Node listener and its scrypt runtime need separate qualification before a Worker deployment. Use no hosted fallback when current account headroom is unknown. The owner selects the operator, service, zero-cost eligibility and separate staging and production origins before external deployment. [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [Neon plans](https://neon.com/pricing)
+
+## Neon and Supabase pilot qualification
+
+Prepared December 5, 2026. **Nothing was created.** No Supabase project, Neon project, provider registration, domain or account exists, and no cloud resource was contacted. The pilot shape is: Supabase Auth is the issuer, Neon PostgreSQL holds the data, and one owning TeamFlow HTTPS API sits between the app and both. The app never sees a database address, a database login or a Supabase service key. The mobile build carries only the issuer's public URL and publishable key. [Connected sign-in contract](04-DATA-AND-API-CONTRACTS.md#connected-sign-in) · [Security](05-SECURITY-AND-PERMISSIONS.md)
+
+```mermaid
+flowchart LR
+  App[Mobile app] -->|PKCE login| Supa[Supabase Auth, one project per environment]
+  App -->|HTTPS, access token| API[TeamFlow HTTPS API, owner-hosted]
+  API -->|public keys, cached| Supa
+  API -->|TLS, runtime login| Neon[(Neon PostgreSQL, one project per environment)]
+  Ops[Operator terminal] -->|migration login, direct string| Neon
+```
+
+### What is qualified and what is not
+
+| Question | Answer |
+| --- | --- |
+| Can the existing workforce PostgreSQL run on Neon? | The schema needs PostgreSQL 18, `btree_gist`, row-level security, transaction-local scope and a login with no bypass attribute. Neon creates PostgreSQL 18 by default and lists `btree_gist`. [Neon extensions](https://neon.com/docs/extensions/pg-extensions). `tools/check-database.ts` proves the rest on the real target. It passed 12 of 12 checks on a local TLS PostgreSQL 18.7 cluster and has **never been run against Neon**. |
+| Does pooling break scope? | TeamFlow sets identity with `set_config(..., true)`, timeouts with `SET LOCAL` and locks with `pg_advisory_xact_lock`. All end with the transaction, so a transaction-mode pooler can reuse the connection. Neon's pooler runs PgBouncer in transaction mode and does not support session `SET`, `LISTEN`/`NOTIFY`, `WITH HOLD` cursors, SQL-level `PREPARE`, temporary tables or session advisory locks. [Neon connection pooling](https://neon.com/docs/connect/connection-pooling). The check also scans the server source for those constructs and found none. |
+| Which connection string for what? | Runtime API: try the pooled string (hostname with `-pooler`) and confirm with the check. Migration, backup and `pg_dump`: always the direct string. Run `tools/check-database.ts` against the pooled string and then the direct string, and keep both outputs. |
+| Roles | Create `teamflow_migrator` and `teamflow_app` with SQL as the project owner. Roles made in the Neon console receive `neon_superuser`, which includes row-security bypass and would fail the runtime-role check. Apply [database-roles.sql](../deploy/database-roles.sql). |
+| URL form | The release URL names the exact host, an explicit port, the database `teamflow_<profile>` and `teamflow_app`, with no query string. Remove a trailing `?sslmode=...`. Certificate verification stays on. |
+
+### $0 capacity estimate
+
+Planning scenario: 30 synthetic members at 32 requests per day plus 120 supervisor and administration requests, or **1,080 requests per day** and about **25,920 statements per day** at the reserved 24 statements per request. These are allowances for test design, not forecasts. Measure before relying on them.
+
+| Resource | Free limit checked December 5, 2026 | Planning use | Result |
+| --- | --- | --- | --- |
+| Neon compute | 100 CU-hours per project per month. [Neon Free limits](https://neon.com/faqs/free-plan-limits-and-quotas) | 0.25 CU for 8 active hours on 22 days is 44 CU-hours. Continuous 0.25 CU is about 180 CU-hours. | Fits when the database idles overnight. A 24-hour pilot would exhaust it, and Neon then suspends compute until the next period. |
+| Neon storage | 1 GB per project, 20 GB across projects | A synthetic pilot is far below 1 GB. Receipts are kept 7 days for replay, audit and revisions are kept. | Not a constraint at pilot size. |
+| Neon transfer | 5 GB public transfer per project per month | 1,080 requests × 40 KB is about 1.3 GB per month. | Fits. Check actual provider-side transfer. |
+| Scale to zero | Always on for Free, suspends after 5 minutes idle. Resume is typically a few hundred milliseconds per Neon. [Neon scale to zero](https://neon.com/docs/introduction/scale-to-zero) | TeamFlow's release pool waits up to 3 s for a connection, statements stop at 4 s and the app gives up at 5.5 s. | A normal wake fits inside those limits. A slow wake fails closed with a retryable error and pending work stays on the device. **Unmeasured on Neon.** |
+| Supabase Auth | 50,000 monthly active users on Free. [Supabase pricing](https://supabase.com/pricing) | 30 users | Fits. |
+| Supabase projects | Two active free projects per organization. A free project pauses after a week of low activity. [Pausing](https://supabase.com/kb/faqs/platform/free-project-pausing) | Staging and production take both slots. | A paused issuer stops new sign-ins and refreshes, and the API's key cache expires after 24 hours, so a quiet week can lock people out. Keep the project active or accept that. Data in Neon is unaffected. |
+| API host | Not provided by Neon or Supabase | The owner must choose where the Node 24 listener runs. The earlier Cloudflare Worker idea needs its own entry point, which is not built. | **The $0 claim covers only Neon plus Supabase.** An API host with $0 cost is an open owner decision. |
+
+The pilot estimate is **$0 incremental for the two providers within these limits, subject to the owner's actual plan, region and terms**. Free-plan limits change, so confirm them on the day the owner signs up.
+
+### Migration 008 rollout and rollback
+
+Migration 008 is additive. It creates `identity_links` and `link_codes` and makes `memberships.password_hash` nullable so a person who signs in through the issuer needs no TeamFlow password. [Migration](../migrations/008_identity_links.sql)
+
+1. Take a backup and note the receipt count. Stop the API.
+2. As `teamflow_migrator`, run `npm.cmd run migrate:release`. The previous API stops reporting ready because it expects exactly version 7, so do not leave it running.
+3. Start the version 8 API and check `/healthz`. Choose `password` or `federated` in `TEAMFLOW_RELEASE_IDENTITY`. There is no default.
+4. In connected mode, add each person through `POST /v1/admin/identities` or link codes before telling them to sign in.
+
+**Rollback.** [rollback-008.sql](../deploy/rollback-008.sql) runs as the migration owner and returns schema 8 to 7 only if no identity was ever linked, no link code exists and every member still has a password. Otherwise it stops with an explanation, because dropping the tables would destroy evidence or leave people who cannot sign in. In that case, restore the backup taken before migration 008 and reconcile receipts created after it. [Migration and rollback rehearsal](RELEASE-EVIDENCE.md#december-5-2026-connected-identity-and-the-offline-to-export-proof)
+
+### Before the owner switches on connected mode
+
+Each item names its owner and how to know it is done.
+
+| Item | Owner | Acceptance check |
+| --- | --- | --- |
+| Create separate Supabase projects for staging and production | Owner | `node tools/check-issuer-settings.ts` reports public sign-up closed, anonymous sign-ins off and the chosen providers enabled |
+| Register Google, Microsoft (Azure), Apple and Facebook apps and add each to its project | Owner | Each provider's real sign-in returns to the app. Test cancellation, expired session, an unprovisioned first sign-in and a revoked member for each provider. |
+| Allow-list the app callback `<application ID>://auth/callback` at the issuer | Owner | A real device completes the redirect. This was not exercised. |
+| Confirm automatic linking behavior | Owner | Sign in with two providers that share an email address and confirm access follows the subject the operator linked. Supabase links a new OAuth identity to an existing user with a matching email, so decide whether to rely on that. [Supabase identities](https://supabase.com/docs/guides/auth/identities) |
+| Create Neon projects and roles with SQL | Owner | `tools/check-database.ts` passes on the pooled and the direct string |
+| Choose and qualify an API host | Owner | `/healthz` over HTTPS and the release database witness pass |

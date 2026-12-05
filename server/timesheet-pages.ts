@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { id } from "../src/domain/contracts.ts"
-import { weekDate } from "../src/domain/timesheets.ts"
+import { periodState, weekDate } from "../src/domain/timesheets.ts"
 import { digest } from "./credentials.ts"
 import type { Transaction } from "./db.ts"
 import { HttpFailure } from "./failure.ts"
@@ -23,13 +23,28 @@ async function cursorScope(tx: Transaction, actor: Actor, route: string) {
   )
 }
 
-function readCursor(query: URLSearchParams, scope: string, sort: z.ZodType<string>) {
-  const values = query.getAll("cursor")
-  if (query.size !== values.length || values.length > 1) {
-    throw new HttpFailure(400, "INVALID_INPUT", "Check the supplied fields.")
+const invalidInput = (fields?: string[]) =>
+  new HttpFailure(400, "INVALID_INPUT", "Check the supplied fields.", fields)
+
+// Unknown or repeated parameters are refused so a typo cannot silently widen a list.
+function checkParameters(query: URLSearchParams, allowed: string[]) {
+  const names = [...query.keys()]
+  if (names.length !== new Set(names).size || names.some((name) => !allowed.includes(name))) {
+    throw invalidInput()
   }
-  const value = values[0]
-  if (value === undefined) return
+}
+
+function readState(query: URLSearchParams) {
+  const value = query.get("state")
+  if (value === null) return
+  const state = periodState.safeParse(value)
+  if (!state.success) throw invalidInput(["state"])
+  return state.data
+}
+
+function readCursor(query: URLSearchParams, scope: string, sort: z.ZodType<string>) {
+  const value = query.get("cursor")
+  if (value === null) return
   if (/^[A-Za-z0-9_-]{1,300}$/.test(value)) {
     try {
       const fields = cursorFormat.parse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")))
@@ -46,14 +61,18 @@ function encodeCursor(scope: string, sort: string, id: string) {
 }
 
 export async function periodPage(tx: Transaction, actor: Actor, query: URLSearchParams) {
-  const scope = await cursorScope(tx, actor, "periods")
-  const rows = await listPeriods(tx, actor, { after: readCursor(query, scope, weekDate) })
+  checkParameters(query, ["cursor", "state"])
+  const state = readState(query)
+  // The unfiltered scope keeps its original name so continuations issued before this filter existed stay valid.
+  const scope = await cursorScope(tx, actor, state ? `periods:${state}` : "periods")
+  const rows = await listPeriods(tx, actor, { state, after: readCursor(query, scope, weekDate) })
   const periods = rows.slice(0, 30)
   const last = periods.at(-1)
   return { periods, nextCursor: rows.length > 30 && last ? encodeCursor(scope, last.weekStart, last.id) : null }
 }
 
 export async function correctionPage(tx: Transaction, actor: Actor, periodId: string, query: URLSearchParams) {
+  checkParameters(query, ["cursor"])
   const scope = await cursorScope(tx, actor, periodId)
   const rows = await correctionList(tx, actor.businessId, periodId, {
     after: readCursor(query, scope, correctionRevision),

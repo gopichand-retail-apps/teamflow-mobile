@@ -1,9 +1,11 @@
 import { databaseUrl, inTransaction, openDatabase, openReleaseDatabase } from "./db.ts"
+import { createVerifier } from "./federation.ts"
 import { teamflowServer } from "./http.ts"
 import { schemaVersion } from "./migrate.ts"
-import { releaseHttpSettings } from "./release-config.ts"
+import { localIdentitySettings, releaseHttpSettings, releaseIdentitySettings } from "./release-config.ts"
 
 const release = process.argv.includes("--release") ? releaseHttpSettings(process.env) : undefined
+const identity = release ? releaseIdentitySettings(process.env) : localIdentitySettings(process.env)
 const port = release?.port ?? Number(process.env.TEAMFLOW_API_PORT ?? 5751)
 if (!Number.isInteger(port) || port < (release ? 1 : 1024) || port > 65535) {
   throw new Error("Invalid TeamFlow API port.")
@@ -36,7 +38,10 @@ try {
   throw new Error("TeamFlow database, migration version or runtime permissions are unavailable.")
 }
 
-const server = teamflowServer(pool, release)
+const server = teamflowServer(pool, release, {
+  passwords: identity.passwords,
+  verifier: identity.federation ? createVerifier(identity.federation) : undefined,
+})
 server.on("error", async () => {
   console.error("The TeamFlow API listener could not start.")
   await pool.end()

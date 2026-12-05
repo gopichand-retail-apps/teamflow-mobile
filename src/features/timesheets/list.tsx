@@ -3,10 +3,18 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { FlatList, View } from "react-native"
 import { api } from "../../data/api"
-import { reviewPagePath, scopeChanged } from "./pages"
+import { scopeChanged } from "./pages"
 import { useCommand } from "../../data/commands"
 import { useAccess } from "../../data/session"
-import { lastClosedWeek, periodPage, submitPeriod, timesheet } from "../../domain/timesheets"
+import {
+  lastClosedWeek,
+  type PeriodFilter,
+  periodFilters,
+  periodListPath,
+  periodPage,
+  submitPeriod,
+  timesheet,
+} from "../../domain/timesheets"
 import type { Routes } from "../../navigation"
 import { text } from "../../shared/content"
 import { Action, Busy, Copy, Feedback, Field, Panel, styles } from "../../shared/ui"
@@ -14,11 +22,11 @@ import { Action, Busy, Copy, Feedback, Field, Panel, styles } from "../../shared
 export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, "Timesheets">) {
   const { user, token } = useAccess()
   const client = useQueryClient()
+  const [filter, setFilter] = useState<PeriodFilter>("all")
   const result = useInfiniteQuery({
-    queryKey: ["periods", user.business.id, user.member.id, user.locations.map((location) => location.id)],
+    queryKey: ["periods", user.business.id, user.member.id, user.locations.map((location) => location.id), filter],
     initialPageParam: "",
-    queryFn: ({ pageParam, signal }) =>
-      api(reviewPagePath("/v1/timesheets/page", pageParam), periodPage, { token, signal }),
+    queryFn: ({ pageParam, signal }) => api(periodListPath(filter, pageParam), periodPage, { token, signal }),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   })
   const restricted = scopeChanged(result.error)
@@ -71,10 +79,21 @@ export function TimesheetsScreen({ navigation }: NativeStackScreenProps<Routes, 
           />
         </Panel>
       )}
+      <View style={styles.wrap} accessibilityLabel={text("period.filterHeading")}>
+        {periodFilters(user.member.role).map((item) => (
+          <Action
+            key={item}
+            label={text(item === "all" ? "period.filter.all" : `period.state.${item}`)}
+            kind="secondary"
+            selected={item === filter}
+            onPress={() => setFilter(item)}
+          />
+        ))}
+      </View>
       {result.isLoading && <Busy />}
       {result.isSuccess && periods.length === 0 && (
         <Panel>
-          <Copy>{text("period.empty")}</Copy>
+          <Copy>{text(filter === "all" ? "period.empty" : "period.emptyFiltered")}</Copy>
         </Panel>
       )}
     </>

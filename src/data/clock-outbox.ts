@@ -114,16 +114,23 @@ export function beginDeviceIntent<T>(scope: string, value: T, schema: z.ZodType<
   })
 }
 
+// Every scope ends with its member's SHA-256 digest: the bare digest, or a `tasks-` / `task-create-` prefix on it.
+// The bound counts that member's clock, task and task-creation records together, and nobody else's. Another member
+// cannot see or clear a previous member's queue, so a shared device must not let it block them.
+const digestLength = 64
+const pendingLimit = 50
+
 async function insertItem(scope: string, value: unknown) {
   const db = await outbox()
   const operationId = randomUUID()
   const sealed = await sealItem(scope, operationId, value, true)
   const added = await db.runAsync(
     `INSERT INTO clock_outbox(scope, operation_id, sealed)
-       SELECT ?, ?, ? WHERE (SELECT count(*) FROM clock_outbox) < 50`,
+       SELECT ?, ?, ? WHERE (SELECT count(*) FROM clock_outbox WHERE substr(scope, -${digestLength}) = ?) < ${pendingLimit}`,
     scope,
     operationId,
     sealed,
+    scope.slice(-digestLength),
   )
   if (!added.changes) throw new ApiError("CLOCK_QUEUE_FULL", 409)
   return operationId

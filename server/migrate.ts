@@ -11,6 +11,7 @@ const migrations = [
   "005_tasks.sql",
   "006_offline_reconciliation.sql",
   "007_timesheet_pages.sql",
+  "008_identity_links.sql",
 ]
 export const schemaVersion = migrations.length
 

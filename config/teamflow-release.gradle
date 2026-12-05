@@ -5,8 +5,16 @@ def teamflowSigningInputs = [
     'TEAMFLOW_ANDROID_KEY_ALIAS', 'TEAMFLOW_ANDROID_KEY_PASSWORD'
 ]
 def teamflowSigningReady = teamflowSigningInputs.every { System.getenv(it) }
+// A build that was not configured for connected sign-in must not pick it up from the environment at bundle time.
+def teamflowConnectedInputs = [
+    'EXPO_PUBLIC_TEAMFLOW_ISSUER_URL', 'EXPO_PUBLIC_TEAMFLOW_ISSUER_KEY',
+    'EXPO_PUBLIC_TEAMFLOW_AUTH_PROVIDERS', 'EXPO_PUBLIC_TEAMFLOW_AUTH_CALLBACK'
+]
 def verifyTeamflowRelease = tasks.register('verifyTeamflowRelease') {
     doLast {
+        if (!teamflowExpected.containsKey(teamflowConnectedInputs[0]) && teamflowConnectedInputs.any { System.getenv(it) }) {
+            throw new GradleException('Regenerate Android from the selected TeamFlow HTTPS release profile.')
+        }
         if (!teamflowExpected || !teamflowExpected.every { key, value -> System.getenv(key) == value }) {
             throw new GradleException('Regenerate Android from the selected TeamFlow HTTPS release profile.')
         }

@@ -5,9 +5,10 @@ import type pg from "pg"
 import { sessionResult } from "../src/domain/contracts.ts"
 import { inTransaction } from "./db.ts"
 import { conflict, HttpFailure, pgCode } from "./failure.ts"
+import { looksLikeJwt, type VerifiedIdentity, type Verifier } from "./federation.ts"
 import { schemaVersion } from "./migrate.ts"
 import type { releaseHttpSettings } from "./release-config.ts"
-import { authPaths, route } from "./routes.ts"
+import { authPaths, type IdentityMode, route } from "./routes.ts"
 
 type ReleaseHttp = ReturnType<typeof releaseHttpSettings>
 
@@ -73,7 +74,14 @@ function requestUrl(request: IncomingMessage, approved?: URL) {
   return new URL(target, approved ?? "http://127.0.0.1")
 }
 
-export function teamflowServer(pool: pg.Pool, release?: ReleaseHttp) {
+export type ServerIdentity = { verifier?: Verifier; passwords: boolean }
+
+export function teamflowServer(
+  pool: pg.Pool,
+  release?: ReleaseHttp,
+  accepted: ServerIdentity = { passwords: true },
+) {
+  const mode: IdentityMode = { issuer: accepted.verifier?.settings.issuer, passwords: accepted.passwords }
   let windowStarted = 0
   let requests = 0
   let authRequests = 0
@@ -116,11 +124,17 @@ export function teamflowServer(pool: pg.Pool, release?: ReleaseHttp) {
         throw new HttpFailure(404, "NOT_FOUND", "This item is unavailable.")
       }
       const body = request.method === "POST" ? await readJson(request) : undefined
-      const presented = sessionResult.safeParse({
-        token: request.headers.authorization?.replace(/^Bearer /, ""),
-      })
-      const token =
-        request.headers.authorization?.startsWith("Bearer ") && presented.success ? presented.data.token : ""
+      const bearer = request.headers.authorization?.startsWith("Bearer ")
+        ? request.headers.authorization.slice(7)
+        : ""
+      const presented = sessionResult.safeParse({ token: bearer })
+      const token = accepted.passwords && presented.success ? presented.data.token : ""
+      // The issuer key lookup may use the network, so a signed token is verified before a transaction opens.
+      // A token that does not verify is treated as no credential, and the route then answers 401.
+      let identity: VerifiedIdentity | undefined
+      if (accepted.verifier && looksLikeJwt(bearer)) {
+        identity = await accepted.verifier.verify(bearer).catch(() => undefined)
+      }
       const operation = request.headers["idempotency-key"]
       const result = await inTransaction(pool, (tx) =>
         route(tx, {
@@ -128,6 +142,8 @@ export function teamflowServer(pool: pg.Pool, release?: ReleaseHttp) {
           path: url.pathname,
           query: url.searchParams,
           token,
+          identity,
+          mode,
           operationId: typeof operation === "string" ? operation : undefined,
           correlationId,
           body,

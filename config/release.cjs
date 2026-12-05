@@ -22,6 +22,52 @@ function releaseOrigin(profile, value) {
   return url
 }
 
+const providerNames = ["google", "azure", "apple", "facebook"]
+const connectedInputs = {
+  issuer: "EXPO_PUBLIC_TEAMFLOW_ISSUER_URL",
+  key: "EXPO_PUBLIC_TEAMFLOW_ISSUER_KEY",
+  providers: "EXPO_PUBLIC_TEAMFLOW_AUTH_PROVIDERS",
+  callback: "EXPO_PUBLIC_TEAMFLOW_AUTH_CALLBACK",
+}
+
+// A role claim in a signed key says whether it is a service key. The build never accepts one.
+function serviceRole(key) {
+  try {
+    return JSON.parse(Buffer.from(key.split(".")[1] ?? "", "base64url").toString("utf8")).role === "service_role"
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Connected sign-in inputs are public by design: the issuer origin, its publishable key, the providers to offer and
+ * this app's own callback. A release either has none of them or a complete safe set that matches its application ID.
+ * Keep these rules the same as parseConnectedSignIn in src/domain/federation.ts. A test runs both on the same inputs.
+ */
+function connectedRelease(env, applicationId) {
+  const values = Object.values(connectedInputs).map((name) => env[name])
+  if (values.every((value) => value === undefined || value === "")) return undefined
+  const issuer = env[connectedInputs.issuer] ?? ""
+  const key = env[connectedInputs.key] ?? ""
+  const providers = env[connectedInputs.providers] ?? ""
+  const list = providers.split(",").map((name) => name.trim())
+  if (
+    !/^https:\/\/(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(issuer) ||
+    !/^[A-Za-z0-9._-]{20,500}$/.test(key) ||
+    key.startsWith("sb_secret_") ||
+    serviceRole(key) ||
+    !list.length ||
+    new Set(list).size !== list.length ||
+    list.some((name) => !providerNames.includes(name)) ||
+    env[connectedInputs.callback] !== `${applicationId}://auth/callback`
+  ) {
+    throw new Error(
+      "Set a complete connected sign-in: HTTPS issuer, public key, providers and this app's callback.",
+    )
+  }
+  return { issuer, key, providers, callback: env[connectedInputs.callback] }
+}
+
 function androidRelease(env) {
   const profile = env.EXPO_PUBLIC_TEAMFLOW_PROFILE
   const origin = releaseOrigin(profile, env.EXPO_PUBLIC_TEAMFLOW_API_ORIGIN).origin
@@ -50,7 +96,8 @@ function androidRelease(env) {
   ) {
     throw new Error("Set a TeamFlow Android versionCode above the recorded previous versionCode.")
   }
-  return { profile, origin, applicationId, versionCode, previous }
+  const connected = connectedRelease(env, applicationId)
+  return { profile, origin, applicationId, versionCode, previous, connected }
 }
 
-module.exports = { androidRelease, releaseOrigin }
+module.exports = { androidRelease, connectedInputs, releaseOrigin }

@@ -1,7 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill"
 import { z } from "zod"
 import { note } from "./clock.ts"
-import { displayName, id, instant, location, revisionInput } from "./contracts.ts"
+import { displayName, id, instant, location, type Role, revisionInput } from "./contracts.ts"
 
 export const weekDate = z.iso.date().refine((date) => new Date(`${date}T00:00:00Z`).getUTCDay() === 1)
 export const submitPeriod = z.strictObject({
@@ -18,6 +18,20 @@ export const proposeCorrection = revisionInput.extend({
 })
 export const decideCorrection = reviewPeriod
 export const periodState = z.enum(["submitted", "returned", "approved"])
+export type PeriodFilter = z.infer<typeof periodState> | "all"
+
+/** Administrators read approved revisions only, so any other state would always list nothing for them. */
+export const periodFilters = (role: Role): PeriodFilter[] =>
+  role === "admin" ? ["all", "approved"] : ["all", "submitted", "returned", "approved"]
+
+/** The list request for one filter. The server binds each continuation cursor to the filter that issued it. */
+export function periodListPath(filter: PeriodFilter, cursor = "") {
+  const query = new URLSearchParams()
+  if (filter !== "all") query.set("state", filter)
+  if (cursor) query.set("cursor", cursor)
+  const text = query.toString()
+  return text ? `/v1/timesheets/page?${text}` : "/v1/timesheets/page"
+}
 const review = z.strictObject({ decision: reviewPeriod.shape.decision, reason: note, decidedAt: instant })
 export const timesheetLine = z.strictObject({
   entryId: id,

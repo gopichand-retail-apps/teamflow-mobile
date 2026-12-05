@@ -105,7 +105,12 @@ export async function readPeriod(tx: Transaction, actor: Actor, id: string, revi
   }
 }
 
-export async function listPeriods(tx: Transaction, actor: Actor, paging?: PageBoundary) {
+/** `state` narrows the list to weeks whose visible revision is in that state; it never changes a week. */
+export async function listPeriods(
+  tx: Transaction,
+  actor: Actor,
+  paging?: PageBoundary & { state?: Period["state"] },
+) {
   const { rows } = await tx.query<z.infer<typeof timesheetSummary>>(
     `SELECT ${summary("visible.revision", "visible.decision")}
        FROM timesheets p
@@ -121,8 +126,9 @@ export async function listPeriods(tx: Transaction, actor: Actor, paging?: PageBo
        ) visible ON true
        WHERE p.business_id = $1
          AND ($3::date IS NULL OR (p.week_start <= $3 AND (p.week_start < $3 OR p.id > $4)))
+         AND ($6::text IS NULL OR coalesce(visible.decision, 'submitted') = $6)
        ORDER BY p.week_start DESC, p.id LIMIT $5`,
-    [actor.businessId, actor.role, paging?.after?.sort, paging?.after?.id, paging ? 31 : 30],
+    [actor.businessId, actor.role, paging?.after?.sort, paging?.after?.id, paging ? 31 : 30, paging?.state],
   )
   return rows
 }

@@ -1,10 +1,18 @@
+import { randomUUID } from "node:crypto"
 import type { z } from "zod"
-import type { inviteInput, Location, RosterMember, User } from "../src/domain/contracts.ts"
+import type {
+  identityEnrollInput,
+  inviteInput,
+  linkInput,
+  Location,
+  RosterMember,
+  User,
+} from "../src/domain/contracts.ts"
 import { audit } from "./commands.ts"
 import { digest } from "./credentials.ts"
 import type { Transaction } from "./db.ts"
 import { forbidden, missing } from "./failure.ts"
-import { type Actor, requireRole } from "./identity.ts"
+import { type Actor, addMember, insertLink, requireRole } from "./identity.ts"
 
 export async function me(tx: Transaction, actor: Actor): Promise<User> {
   const business = (
@@ -106,4 +114,48 @@ export async function revoke(tx: Transaction, actor: Actor, memberId: string, co
   await tx.query("DELETE FROM sessions WHERE business_id = $1 AND member_id = $2", [actor.businessId, memberId])
   await audit(tx, actor, { action: "membership.revoke", target: memberId, correlationId })
   return { ok: true }
+}
+
+/** Operator pre-enrollment: create the membership and its link for a subject the operator provisioned at the issuer. */
+export async function enrollIdentity(
+  tx: Transaction,
+  actor: Actor,
+  input: z.infer<typeof identityEnrollInput>,
+  issuer: string,
+  correlationId: string,
+) {
+  requireRole(actor, "admin")
+  await scopedLocation(tx, actor, input.locationId)
+  const member: Actor = { businessId: actor.businessId, memberId: randomUUID(), role: input.role }
+  await addMember(tx, member, input)
+  await tx.query("INSERT INTO location_grants (business_id, member_id, location_id) VALUES ($1, $2, $3)", [
+    member.businessId,
+    member.memberId,
+    input.locationId,
+  ])
+  await insertLink(tx, { issuer, subject: input.subject, provider: null }, member)
+  await audit(tx, actor, { action: "membership.enroll_identity", target: member.memberId, correlationId })
+  return { id: member.memberId }
+}
+
+export async function issueLinkCode(
+  tx: Transaction,
+  actor: Actor,
+  memberId: string,
+  input: z.infer<typeof linkInput>,
+  correlationId: string,
+) {
+  requireRole(actor, "admin")
+  const member = await tx.query(
+    "SELECT 1 FROM memberships WHERE business_id = $1 AND id = $2 AND revoked_at IS NULL FOR SHARE",
+    [actor.businessId, memberId],
+  )
+  if (!member.rowCount) throw missing()
+  const { rows } = await tx.query<{ expiresAt: Date }>(
+    `INSERT INTO link_codes (digest, business_id, member_id, expires_at)
+       VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING expires_at AS "expiresAt"`,
+    [digest(input.code), actor.businessId, memberId],
+  )
+  await audit(tx, actor, { action: "identity.link_code_issue", target: memberId, correlationId })
+  return { expiresAt: rows[0]?.expiresAt.toISOString() }
 }

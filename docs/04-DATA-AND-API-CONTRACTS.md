@@ -8,10 +8,13 @@ Runtime schemas live in [contracts.ts](../src/domain/contracts.ts). HTTP dispatc
 | POST `/v1/auth/bootstrap` | One-time local setup code | Business handle/name, location name/IANA zone and new administrator account → session token |
 | POST `/v1/auth/enroll` | One-time enrollment code | Code, display name, handle and password → scoped session token |
 | POST `/v1/auth/sign-in` | Local account credentials | Business handle, account handle and password → session token |
-| POST `/v1/auth/logout` | Bearer session | Empty object → confirmation after revocation |
+| POST `/v1/auth/link` | Verified issuer token (connected mode) | One-time link code the operator issued for a named membership → confirmation. The token's (issuer, subject) is linked to that membership. |
+| POST `/v1/auth/logout` | Bearer session or verified issuer token | Empty object → confirmation. A password session is revoked. A connected session is ended at the issuer by the device. |
 | GET `/v1/me`, `/v1/roster` | Live session. Roster requires supervisor or admin. | Identity, visible locations or visible staff roster |
 | POST `/v1/admin/locations`, `/v1/admin/enrollment-codes` | Admin | Name and IANA zone → ID. Location, staff/supervisor role and fresh code → expiry. |
 | POST `/v1/admin/memberships/{id}/locations`, `/revoke` | Admin | Location grant or empty revoke object → confirmation |
+| POST `/v1/admin/identities` | Admin, connected mode | Issuer subject, handle, display name, staff/supervisor role and one location → new membership already linked to that subject |
+| POST `/v1/admin/memberships/{id}/link-codes` | Admin, connected mode | Fresh code for an unrevoked membership → expiry (15 minutes, single use) |
 | GET `/v1/shifts?from&to&cursor`, `/v1/shifts/{id}` | Staff or supervisor | UTC range up to 63 days. Results ordered by start and ID, 30 per page. Detail returns one scoped revision. |
 | GET `/v1/shifts/next` | Staff or supervisor | One published shift or JSON `null`. Staff see their own shifts. Supervisors see published shifts at their granted locations. |
 | POST `/v1/shifts` | Scoped supervisor | Staff, location, local start/end and optional offsets → draft revision |
@@ -39,6 +42,35 @@ The [baseline migration](../migrations/001_workforce.sql) installs tenant-qualif
 Today selects a published shift with an end instant later than the API time and a start before midnight 14 calendar days after the current date at that shift’s store. Earlier starts sort first, including an active overnight shift. Canceled and draft revisions stay out of the query. The agenda keeps its separate pagination and revision history.
 
 The migrator records each version and applies changes transactionally. Back up the dedicated database before migrating records worth retaining. Forward repair is the default when rolling back would destroy schedule history. [Recovery status](07-MOBILE-BUILD-AND-RELEASE.md)
+
+## Connected sign-in
+
+Connected sign-in lets an identity provider prove who is signing in while TeamFlow alone decides what that person may do. The issuer is Supabase Auth for the environment. Migration [008](../migrations/008_identity_links.sql) adds the mapping, and nothing else about the schedule, time, timesheet or task tables changes.
+
+| Mode | How it is selected | What is open |
+| --- | --- | --- |
+| Password | Local default, or `TEAMFLOW_RELEASE_IDENTITY=password` | `/v1/auth/sign-in`, `/enroll`, `/bootstrap` with TeamFlow passwords. No issuer token is read. |
+| Hybrid (local checks) | Local with `TEAMFLOW_FEDERATION_ISSUER` set | Both. Used by the tests so a business can be set up and then connected. |
+| Connected only | `TEAMFLOW_RELEASE_IDENTITY=federated` with `TEAMFLOW_FEDERATION_ISSUER` | A verified issuer token only. `/v1/auth/sign-in` and `/enroll` answer 404. `/v1/auth/bootstrap` needs a verified token and the operator's one-time setup code, and stores no password. |
+
+A bearer shaped like a JWT is verified before any database transaction opens. The verifier accepts ES256 and RS256 signatures from the issuer's key set (`/.well-known/jwks.json`, same origin, refreshed every 10 minutes, a stale copy used for up to 24 hours when the issuer is unreachable), the exact issuer, the audience `authenticated`, an unexpired token of at most seven days and the issuer role `authenticated`. It returns only the pair (issuer, subject). Email, role, group, profile and `app_metadata` claims are never read for access, so a token that claims `admin` is still only whoever the link table says it is.
+
+| Table | Meaning |
+| --- | --- |
+| `identity_links` | (issuer, subject) is the primary key and names one membership in one business. A member has at most one subject per issuer. The provider the person used is stored for the operator. A revoked member keeps the row as evidence and is denied. |
+| `link_codes` | A digest of a one-time code the administrator issued for one unrevoked membership. It lasts 15 minutes, works once and becomes void if the membership is revoked first. |
+
+Each request resolves the membership again inside its transaction, locks it, sets the transaction-local scope and then applies the same location grants and row policies as a password session. Receipt replay uses the same path, so a revoked member or a lost grant is refused on the next read, decision or replay.
+
+| Situation | Answer |
+| --- | --- |
+| Token missing, malformed, expired, wrong issuer or audience, anonymous, or the member is revoked | 401 `UNAUTHORIZED` |
+| Valid token, no link | 403 `NOT_PROVISIONED`. The app offers the link-code or first-administrator form. |
+| Link code unknown, used, expired or for a revoked member | 400 `INVALID_CODE` |
+| Linking a subject that already belongs to a member, or a member that already has a subject | 409 `ALREADY_EXISTS` |
+| Password sign-in or enrollment in connected-only mode | 404 `NOT_FOUND` |
+
+The administrator adds a person with `POST /v1/admin/identities`, using the user ID shown for that person in the provider dashboard, or issues a link code for an existing membership. Neither route reads an email address or domain. Closing public sign-up at the issuer is an operator setting the API cannot see. `tools/check-issuer-settings.ts` reads the issuer's public `/settings` document with the publishable key and fails when new-user sign-up is open, anonymous sign-ins are on, or a provider the app offers is not enabled. It only notes (and does not fail on) an extra enabled provider, or email or phone sign-in, because TeamFlow still grants access solely through an explicit link. The check cannot prove that a provider refuses to create a new user, so the owner acceptance case is a first sign-in with an unprovisioned account for each provider, which must end at `NOT_PROVISIONED` with no data. The app shows a button only for a provider its build configured. Per-location revocation stays an operator database action. Membership revocation is `POST /v1/admin/memberships/{id}/revoke`.
 
 ## Timeclock
 
@@ -84,6 +116,8 @@ Offline acceptance uses the original device instants. The interval, resolutions,
 | Method and path | Authority | Operation |
 | --- | --- | --- |
 | GET `/v1/timesheets` | On-scope member | Up to 30 periods. Administrators see the latest approved revision per period. |
+| GET `/v1/timesheets/page?cursor&state` | On-scope member | 30 weeks per page, start date descending. Optional `state` is one of `submitted`, `returned` or `approved` and filters on the current visible decision. The cursor is bound to the filter that issued it, so another filter refuses it. Any other or repeated parameter is refused. The administrator reads approved revisions only, so any other filter returns no weeks. Reading a filtered page changes no record. |
+| GET `/v1/timesheets/{id}/corrections?cursor` | Staff or supervisor on scope | 20 corrections per page. The administrator is refused. |
 | GET `/v1/timesheets/{id}` or `/revisions/{revision}` | On-scope member | Frozen UTC intervals and original captures, version, status, review and scoped correction history |
 | POST `/v1/timesheets` | Staff | Submit an ended Monday-start week or resubmit a returned version. Checks open entries and unresolved observations. |
 | POST `/v1/timesheets/{id}/review` | Supervisor for the location | Approve or return a submitted revision with an expected revision and reason |

@@ -63,3 +63,22 @@ Contact your employer’s TeamFlow administrator to correct a work record, recov
 | Recipients and data removal | Employer-authorized staff and service operators access the data for workforce functions. Confirm actual SDK/provider handling, sharing exemptions, retention, support and deletion before completing the form. |
 
 [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469) · [Account deletion](https://support.google.com/googleplay/android-developer/answer/13327111)
+
+## Connected sign-in build inputs
+
+Added December 5, 2026. A release build either offers connected sign-in with a complete, safe set of four **public** inputs, or none of them. A partial set fails before any native code is generated. [Example inputs](../deploy/android.env.example)
+
+| Input | Rule enforced by [release.cjs](../config/release.cjs) |
+| --- | --- |
+| `EXPO_PUBLIC_TEAMFLOW_ISSUER_URL` | The Supabase project origin: HTTPS, a host name, no path, port, query or fragment |
+| `EXPO_PUBLIC_TEAMFLOW_ISSUER_KEY` | The project's publishable key. A key that starts with `sb_secret_` or is a signed key with the `service_role` claim is refused. |
+| `EXPO_PUBLIC_TEAMFLOW_AUTH_PROVIDERS` | A comma-separated, duplicate-free list from `google`, `azure`, `apple`, `facebook`. The sign-in screen shows one button per entry and refuses any other provider. |
+| `EXPO_PUBLIC_TEAMFLOW_AUTH_CALLBACK` | Exactly `<application ID>://auth/callback` |
+
+The same rules run in the app at start-up ([federation.ts](../src/domain/federation.ts)) and in the build ([release.cjs](../config/release.cjs)), and a test runs both on identical inputs so they cannot drift. [federation-client test](../tests/federation-client.test.ts)
+
+Expo registers the application ID as the app's URL scheme for a release build ([app.config.mjs](../app.config.mjs)), so the callback opens TeamFlow. The device browser handles the login and hands the one-time code back through that address. The Gradle release check ([teamflow-release.gradle](../config/teamflow-release.gradle)) fails the bundle if the connected inputs are present in the environment but were not part of the generated profile, so a build cannot pick up sign-in settings that were never reviewed. The development client keeps password sign-in only.
+
+Both the application ID and the issuer allow-list are owner decisions. Add `<application ID>://auth/callback` to the issuer's redirect allow-list before testing on a device. Use a separate issuer project for staging and production, and a separate application ID for each. Real provider callbacks, cancellation and expired-session behavior on a physical Android device were **not** run. They are listed in the [owner actions](RELEASE-EVIDENCE.md#owner-actions-and-open-gates-for-connected-release).
+
+The API selects its mode with `TEAMFLOW_RELEASE_IDENTITY` (`password` or `federated`, no default). A federated API also needs `TEAMFLOW_FEDERATION_ISSUER`, which is the project's `https://<project-ref>.supabase.co/auth/v1`. The app's build and the API must agree on which mode the environment uses. [Runtime example](../deploy/runtime.env.example) · [Infrastructure](INFRASTRUCTURE-AND-COST.md#neon-and-supabase-pilot-qualification)

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import type { AddressInfo } from "node:net"
 import type pg from "pg"
 import { databaseUrl, inTransaction, openDatabase } from "../server/db.ts"
-import { teamflowServer } from "../server/http.ts"
+import { type ServerIdentity, teamflowServer } from "../server/http.ts"
 import { issueBootstrap } from "../server/identity.ts"
 import { migrate } from "../server/migrate.ts"
 import { idResult, meResult, sessionResult, shift, shiftPage } from "../src/domain/contracts.ts"
@@ -51,8 +51,8 @@ export async function databaseFixture() {
   }
 }
 
-export async function apiFixture(pool: pg.Pool, freshConnections = false) {
-  const server = teamflowServer(pool)
+export async function apiFixture(pool: pg.Pool, freshConnections = false, identity?: ServerIdentity) {
+  const server = teamflowServer(pool, undefined, identity)
   if (freshConnections) server.maxRequestsPerSocket = 1
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address() as AddressInfo
