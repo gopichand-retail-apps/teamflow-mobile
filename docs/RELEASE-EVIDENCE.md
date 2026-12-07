@@ -1,6 +1,6 @@
 # Release evidence
 
-For the latest verification, see [December 5, 2026: connected identity and the offline-to-export proof](#december-5-2026-connected-identity-and-the-offline-to-export-proof). For the latest signed artifact and release gates, see the [V7 Android release rehearsal](#november-2930-2026-v7-android-release-rehearsal). Earlier development evidence follows. Review [commands](07-MOBILE-BUILD-AND-RELEASE.md) and the [device matrix](DEVICE-COMPATIBILITY.md) for platform boundaries.
+For the latest verification, see [December 5, 2026: README screenshots, roster contract and replay attribution](#december-5-2026-readme-screenshots-roster-contract-and-replay-attribution), which follows [December 5, 2026: connected identity and the offline-to-export proof](#december-5-2026-connected-identity-and-the-offline-to-export-proof). The screenshots named in the earlier sections below (`staff-today`, `supervisor-publication`, `administrator-setup`, `clock-staff-online`, `clock-staff-offline`, `clock-supervisor-review`, `task-assigned`, `task-completion-reviewed`, `timesheet-approved` and `timesheet-export`) were replaced by the later recapture, so those links now show the recaptured screens. The earlier bytes are in Git history (`git show 8054e78:docs/evidence/<name>.png`). For the latest signed artifact and release gates, see the [V7 Android release rehearsal](#november-2930-2026-v7-android-release-rehearsal). Earlier development evidence follows. Review [commands](07-MOBILE-BUILD-AND-RELEASE.md) and the [device matrix](DEVICE-COMPATIBILITY.md) for platform boundaries.
 
 ## Build and install
 
@@ -250,7 +250,7 @@ With `adb -s emulator-5612 shell settings put system font_scale 2.0`, the signed
 | Database qualification and rollback | `... tests/database-check.test.ts tests/migration-rollback.test.ts` | Passed (part of the 74) |
 | Database qualification on the rehearsal TLS cluster | `node --env-file=<private rehearsal release.env> tools/check-database.ts` | Before migration 008: 11 of 12 passed, and only `schema version: schema v7, expected v8` failed, as expected. After migration 008: **All 12 checks passed** (PostgreSQL 18, TLS in use, no elevated runtime role, 15 tables with policies, scope and timeouts and advisory locks empty after commit and rollback on one connection, `btree_gist` with 2 exclusion constraints, no prepared statements, listeners or temporary tables, no pooling hazards). A negative control that named the owner login as the runtime login was refused. |
 | Migration 008 and rollback rehearsal | Migrate, roll back with `deploy/rollback-008.sql`, migrate again on the rehearsal database | Fingerprint `125bca7fa6ec69f4` (SHA-256 of every row of the 24 pre-existing tables, 185 rows) was identical at v7, after migration 008 (v8), after rollback (v7) and after migrating again (v8). Total elapsed 191 ms. The rehearsal was the one place rollback was exercised on data. A test shows the rollback refuses once an identity link, a link code or a password-less member exists. |
-| First-run sequence | `npm.cmd run migrate`, `npm.cmd run api`, `GET /healthz`, `npm.cmd run bootstrap`, then bootstrap and sign-in over HTTP | `TeamFlow schema v8 is ready.`, `TeamFlow API is ready at http://127.0.0.1:5751`, `{"ready":true}`, a 43-character one-time setup code. Reusing the code returned `400 INVALID_CODE`. `/v1/me` returned the new business, role `admin` and one location. The API process was verified by its command line and stopped, and the development database was truncated back to 0 businesses at schema 8. |
+| First-run sequence | `npm.cmd run migrate`, `npm.cmd run api`, `GET /healthz`, `npm.cmd run bootstrap`, then bootstrap and sign-in over HTTP | `TeamFlow schema v8 is ready.`, `TeamFlow API is ready at http://127.0.0.1:5751`, `{"ready":true}`, a 43-character one-time setup code. Reusing the code returned `400 INVALID_CODE`. `/v1/me` returned the new business, role `admin` and one location, and `/v1/roster` returned no rows. The API process was verified by its command line and stopped, and the development database was truncated back to 0 businesses at schema 8. |
 | Mobile bundles | `expo export --platform android --platform ios --max-workers 2 --output-dir .local/bundles-v8-final` with `EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1` | Passed. See hashes. iOS native build and runtime still need a Mac. |
 | Secret scan | Gitleaks 8.30.1 `dir <fresh copy of git ls-files -co --exclude-standard> --redact` (193 files, about 1.06 MB), `git . --redact --log-opts=--all`, and a positive and a negative control | **0 findings** in the source copy and in the available commit history. The planted-secret control found 1 and the clean control found 0. An earlier scan of this work found 4 matches on publishable-key-shaped strings in test files. The tests now build those samples from a repeating pattern, and the rescan was clean. Git-ignored files such as `.local` private settings were outside the scan. |
 | Dependency audit | `npm.cmd audit --omit=dev --json` and `npm.cmd audit --json` | **4 advisories** (3 high, 1 critical): `expo` 58.0.24–58.0.26 (direct), `@expo/fingerprint`, `minimatch` 7.4.0–11.0.7 and `cross-spawn` 7.0.0–7.1.0. All are build-tool dependencies. Upgrading `expo` to 58.1.1 or later is reported as the non-major fix. **Not applied**, because it changes the native toolchain. Earlier records of zero advisories were correct when written. |
@@ -289,7 +289,7 @@ These are JavaScript build artifacts, not signed packages. No APK or AAB was bui
 ### Not run, and why
 
 - **Release database witness.** `tools/release-db-witness.ts` was not re-run. It needs a fresh empty `teamflow_rehearsal` database, and creating one required the rehearsal cluster's administrator secret. The permission system declined that read, and I did not retry or work around it. Its last passing run is the November 30 entry above, against schema v7. `tools/check-database.ts` and the migration rehearsal on the existing rehearsal database stand in for part of it.
-- **Android and iOS device or emulator witnesses.** No new device capture was made, so the Timesheets filter, the Accept/Exclude clock review controls and connected sign-in have no new screenshots. The README uses the eight existing captures from November 24–27 and says so.
+- **Android and iOS device or emulator witnesses.** No new device capture was made in this section, so the Timesheets filter, the Accept/Exclude clock review controls and connected sign-in had no new screenshots. The README used the eight existing captures from November 24–27 and said so. The [later recapture](#december-5-2026-readme-screenshots-roster-contract-and-replay-attribution) replaced those images and covers the Accept/Exclude controls. The Timesheets filter and connected sign-in still have no screenshots.
 - **Real providers, Supabase and Neon.** Tests use a synthetic issuer with generated keys. No provider callback, redirect, cancellation or expiry was exercised against a real provider, and no Neon database was qualified.
 - **CommerceHub.** No CommerceHub file was changed and nothing there was contacted. The workforce directory is a proposal.
 
@@ -306,5 +306,69 @@ These are JavaScript build artifacts, not signed packages. No APK or AAB was bui
 | Choose and qualify an API host. The $0 estimate covers only Neon and Supabase. | Owner | The release database witness passes through that host |
 | Re-run `tools/release-db-witness.ts` on a fresh rehearsal database | Owner with the rehearsal cluster secret | Witness output recorded in this file |
 | Upgrade Expo to 58.1.1 or later and rebuild | Owner | `npm.cmd audit` reports zero, and the native build and bundle exports pass |
-| Agree the staff-directory shape with the CommerceHub owner | CommerceHub owner | A written accepted contract. TeamFlow changes nothing before that. |
+| Agree the staff-directory shape with the CommerceHub owner | CommerceHub owner | A written accepted contract. TeamFlow changes nothing before that. The proposed shape is in [data contracts](04-DATA-AND-API-CONTRACTS.md#staff-reference-and-roster-projection). |
 | Approve retention, shared-device handling, deletion route and support ownership | Operating owner | Written approval before any real staff record |
+
+## December 5, 2026: README screenshots, roster contract and replay attribution
+
+**Scope.** Closes the public documentation and screenshot findings on reviewed commit `8054e78`: the README screens were recaptured with a fictional store, dated verification prose left the README and the device-outbox explanation, the offline-to-export walkthrough was checked against one offline punch and extended, and one server-side test was added. No file under `src/`, `server/` or `migrations/` changed, so the behavior proved in the section above is the same code. **Everything ran against synthetic data on loopback. The only device was the dedicated Android emulator. No hosted environment, cloud resource, provider account, physical device, signed build or Play track was used.**
+
+### Revision, inputs and environment
+
+| Item | Value |
+| --- | --- |
+| Branch and base | `teamflow/connected-identity-and-offline-export` at reviewed commit `8054e78fffcc572aa2d8ed970f14648e504f9a38`. `git fetch origin --prune` found `origin/main` at `0d1d4c8`, which is already an ancestor of `HEAD`, so there was nothing to merge. |
+| Working tree | **Uncommitted.** Documents and ten screenshots modified; `tests/replay-attribution.test.ts`, `tools/android-screens.ts` and `tools/android-screens.py` added. Nothing was committed, pushed, deployed or provisioned. |
+| Machine | Windows 11 Home 10.0.26300, Node 24.15.0, PostgreSQL 18 (dedicated cluster on `127.0.0.1:5753`, restricted `teamflow_app` role, disposable `teamflow_test_*` databases) |
+| Ports | 5751 (API), 5752 (Metro) and 5753 (PostgreSQL) were probed with `node tools/probe-port.mjs` before use. The capture harness bound an ephemeral loopback port for its API. Only the cluster, Metro and emulator started for this work were stopped. Another app's emulator (`emulator-5612`) was running and was not touched. |
+| Device | Android 15 x86_64 emulator `TeamFlow_API35` as `emulator-5596`. Its identity was verified with `adb -s emulator-5596 emu avd name`, and the capture harness refuses to run on any other AVD. |
+| App build | The development-client debug APK `com.localportfolio.teamflow.dev` already installed on that emulator. It was not rebuilt or reinstalled. JavaScript came from Metro serving the working tree, and `git diff --name-only 8054e78 -- src server migrations` lists no file. The development client's **Tools** button was switched off in its own menu so no gear overlay is drawn. |
+| Dataset | One fictional business, Lakeside Grocers, one location (Lakeside Market, `America/Chicago`) and four people: Naomi Whitfield (administrator), Daniel Okafor (supervisor), Priya Raman and Marcus Bell (staff). The harness created them through the real HTTP API in a disposable database and dropped it afterward. The persistent development database was not used. |
+
+### The ten recaptured screenshots
+
+`node --env-file=.local/connection.env tools/android-screens.ts emulator-5596` seeds the dataset and starts `tools/android-screens.py`, which signs in as each role on the device, waits for each screen's text, sets the status-bar clock to the device time and takes the screenshot. It changes no app code. The fourth run passed. The first three stopped inside the capture driver (the Today card sat below the fold after earlier data was seeded, the app reused an open connection after the loopback mapping was removed, and the administrator's last sign-out ran from the wrong screen), and each was fixed in the driver. Only the fourth run's images are used.
+
+| File | What is on the screen | How it was produced |
+| --- | --- | --- |
+| `staff-today.png` | Priya's **Today**: greeting, **Timeclock**, published Lakeside Market shift | On the device. The shift was created and published by Daniel through the API. |
+| `clock-staff-online.png` | **Clocked in** with a confirmed server time | Real taps on **Clock in** and **Confirm** |
+| `clock-staff-offline.png` | Two punches marked **Awaiting sync** and the connection warning | Real taps with the loopback mapping removed, so the punches were sealed in the device outbox |
+| `supervisor-publication.png` | The published shift, revision 2, as Daniel sees it | On the device. The shift itself came from the API. |
+| `clock-supervisor-review.png` | **Clock review** with device capture time, server receipt time and **Accept both punches** | On the device, after the staff outbox delivered when the mapping was restored |
+| `task-assigned.png` | Task details, assigned to Priya | On the device. The task came from the API. |
+| `task-completion-reviewed.png` | A completion report captured before the task moved to Marcus Bell, marked reviewed | **Not typed on the device.** Start, reassignment, a completion with a capture time 25 minutes earlier and the supervisor's review were sent through the same API routes the app uses. The screen was read on the device. |
+| `administrator-setup.png` | Naomi's **Business setup** | On the device |
+| `timesheet-approved.png` | Week of 2026-11-23, approved revision 1, total 5 hours, intervals 9:00 to 11:00 AM and 1:00 to 4:00 PM | On the device. The week was **seeded**: a 2-hour entry inserted by SQL through the owner connection (the same shape as `tests/timesheet-fixture.ts`), the 3-hour pair delivered through `POST /v1/observations`, accepted and approved by Daniel, and submitted by Priya. |
+| `timesheet-export.png` | `teamflow-2026-11-23-r1.csv` with elapsed milliseconds 7200000 and 10800000 | Real tap on **Prepare approved CSV** |
+
+The earlier bytes of these files are in Git history. Four other evidence images were inspected and **not replaced**: `clock-dark-large-text.png`, `task-completion-pending.png`, `task-completion-reconciliation.png` and `timesheet-submitted.png`. They are linked only from the dated sections above, not from the README. They still show the development client's gear button and fixture account names (`Fixture task-first`, `Fixture period-worker`) and the `Test Floor` location, so they are historical evidence of those witnesses and should not be reused as product screenshots.
+
+### Commands and outcomes
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Baseline before any change | `npm.cmd run typecheck`, then `npm.cmd test` | typecheck exit 0. **74 passed, 0 failed, 0 skipped**, 103.7 s |
+| Capture, fourth run | `node --env-file=.local/connection.env tools/android-screens.ts emulator-5596` | Exit 0. The harness asserted an approved total of 5 hours and, through a separate owner connection, read the week's stored elapsed time: `{"approvedWeek":"2026-11-23","storedElapsedMs":18000000,"approvedTotalMs":18000000}` |
+| New test | `node --env-file=.local/connection.env --test --test-concurrency=1 tests/replay-attribution.test.ts` | **1 passed**, 1.3 s. A second employee who sends the first employee's exact clock-in and clock-out under the first employee's operation keys creates two new rows of their own, so the table holds four observations (two per employee, read through the owner connection), the first employee's rows are unchanged, no entry or accepted resolution exists, and the first employee's own replay returns the original receipts. No mutation control was run for it. |
+| Static | `npm.cmd run typecheck`, `lint`, `format:check`, `check:content` | All exit 0 (130 files checked by Biome) |
+| Full tests | `npm.cmd test` (equals `node --env-file-if-exists=.local/connection.env --test --test-concurrency=1 tests/*.test.ts`) | **75 passed, 0 failed, 0 skipped**, 67.6 s, run after the emulator and Metro were stopped. The 75 are the baseline 74 plus the new test. |
+| Markdown links | A script checked every relative link, image path and `#fragment` against GitHub heading slugs in all 24 Markdown files of the repository | 392 links checked, **0 failures**. A control file with one broken file link and two broken fragments was reported as exactly those three. |
+| README render | The README was converted to HTML locally with `marked` 15 and opened in a headless browser (nothing was uploaded) | Images load, the 3-, 4- and 2-column tables fit the content width, and the captions read as written |
+| Images | Each changed image was opened at its README display width (200 px, or 180 px for the four-column supervisor row) | No gear overlay, no `Fixture` label, readable at that size. The home-indicator bar overlaps the bottom edge of the Today and clock screens, as it does on the device. |
+
+`npm.cmd run coverage` and `npm.cmd audit` were not re-run: no dependency, `server/` or `src/domain/` file changed. The coverage figures and audit advisories recorded above stand.
+
+### Not run, and why
+
+- **Hosted environment, physical device and Play track.** None exists or was authorized. Everything above is local tests, the emulator and loopback.
+- **Real providers, Supabase and Neon.** Unchanged from the section above: no provider callback, redirect or Neon database was exercised.
+- **Timesheets filter and connected sign-in screenshots.** Still absent. The README says so.
+- **A signed or rebuilt APK.** The installed development client was reused, and no APK or AAB was built in this work.
+
+### Producer and owner gates
+
+| Gate | Producer or owner | Missing contract and exact enablement check |
+| --- | --- | --- |
+| CommerceHub staff directory | CommerceHub owner | A written, accepted directory contract. The consumer side exists: the five inputs of `POST /v1/admin/identities` and the six-field roster are described in [data contracts](04-DATA-AND-API-CONTRACTS.md#staff-reference-and-roster-projection). Enablement check: add one directory record through that route, then read an administrator `GET /v1/roster` and confirm the same handle, name, role and location with exactly six fields (`tests/roster-projection.test.ts` asserts this today). |
+| Everything in the connected-release table above | Owner | Unchanged |

@@ -4,37 +4,37 @@
 
 For production work, read [the work orders and release instructions](AGENTS.override.md) with the existing specification and universal standard. Everything below uses synthetic businesses, people and locations.
 
-**Version** 0.1.0 · **Targets** Android and iOS · **Scope** scheduling, timeclock, timesheets and tasks (TF-01 to TF-04) · **State of this branch** uncommitted work on `teamflow/connected-identity-and-offline-export`.
+**Version** 0.1.0 · **Targets** Android and iOS · **Scope** scheduling, timeclock, timesheets and tasks (TF-01 to TF-04) · **Checks and open gates** [Release evidence](docs/RELEASE-EVIDENCE.md)
 
 ## What each reader sees
 
-The same week passes through three people. Start with the role that matches you.
+One fictional store, Lakeside Grocers, and one week pass through three people: Priya Raman (staff), Daniel Okafor (supervisor) and Naomi Whitfield (administrator). Start with the role that matches you.
 
 ### Staff: see the shift, clock in, keep working offline
 
 | Today | Clock in (online) | Clock in (offline, saved on the device) |
 | --- | --- | --- |
-| <img src="docs/evidence/staff-today.png" alt="Staff Today screen showing the published shift" width="200"> | <img src="docs/evidence/clock-staff-online.png" alt="Staff clocked in with a confirmed server time" width="200"> | <img src="docs/evidence/clock-staff-offline.png" alt="Two punches saved on the device while the API is unreachable" width="200"> |
+| <img src="docs/evidence/staff-today.png" alt="Priya Raman's Today screen: Timeclock, and the published Lakeside Market shift" width="200"> | <img src="docs/evidence/clock-staff-online.png" alt="Priya clocked in with a confirmed server time" width="200"> | <img src="docs/evidence/clock-staff-offline.png" alt="Two punches saved on the device, marked Awaiting sync, while the API is unreachable" width="200"> |
 
-An offline punch is stored encrypted on the phone with the time the device captured it. It is delivered later with its original key, so a retry or a second delivery cannot add hours.
+An offline punch is stored encrypted on the phone with the time the device captured it. It stays marked **Awaiting sync** and is delivered later with its original key, so a retry or a second delivery cannot add hours.
 
-### Supervisor: publish shifts, assign tasks, review what was recorded
+### Supervisor: publish shifts, review offline punches, assign tasks
 
-| Publish a shift | Assign a task | Review a task the staff member completed offline |
-| --- | --- | --- |
-| <img src="docs/evidence/supervisor-publication.png" alt="Supervisor publishing a shift" width="200"> | <img src="docs/evidence/task-assigned.png" alt="A task assigned to a staff member" width="200"> | <img src="docs/evidence/task-completion-reviewed.png" alt="A delayed task completion marked reviewed" width="200"> |
+| Published shift | Review offline punches | Assign a task | Review a delayed task completion |
+| --- | --- | --- | --- |
+| <img src="docs/evidence/supervisor-publication.png" alt="The published Lakeside Market shift as the supervisor sees it" width="180"> | <img src="docs/evidence/clock-supervisor-review.png" alt="Clock review showing device capture time and server receipt time for two punches, with Accept both punches" width="180"> | <img src="docs/evidence/task-assigned.png" alt="A task assigned to Priya Raman" width="180"> | <img src="docs/evidence/task-completion-reviewed.png" alt="A completion report captured before the task was reassigned, marked reviewed" width="180"> |
 
-The supervisor also accepts or excludes offline punches in **Clock review** (**Accept both punches**, **Exclude both punches**, **Exclude this punch**) and approves or returns weekly timesheets. A supervisor can never approve their own time.
+In **Clock review** the supervisor compares each punch's device capture time with the server receipt time, then chooses **Accept both punches**, **Exclude both punches** or **Exclude this punch** with a reason. The supervisor also approves or returns weekly timesheets. A supervisor can never approve their own time.
 
 ### Payroll reader (administrator): read the approved week and its file
 
 | Approved week | Approved CSV |
 | --- | --- |
-| <img src="docs/evidence/timesheet-approved.png" alt="Approved weekly timesheet, revision 1" width="200"> | <img src="docs/evidence/timesheet-export.png" alt="Approved CSV with the elapsed milliseconds column" width="200"> |
+| <img src="docs/evidence/timesheet-approved.png" alt="The administrator's view of the approved week, revision 1, ready to prepare a CSV" width="200"> | <img src="docs/evidence/timesheet-export.png" alt="The prepared CSV with the elapsed milliseconds column" width="200"> |
 
-The administrator sees approved revisions only. The CSV is named for the frozen revision (`teamflow-2026-11-16-r1.csv`) and its last column is elapsed milliseconds, which sum to the approved total.
+The administrator sees approved revisions only. Priya's week of November 23, 2026 holds 2 accepted online hours and 3 accepted offline hours, so the approved total is 5 hours. The CSV is named for the frozen revision (`teamflow-2026-11-23-r1.csv`) and its last column is elapsed milliseconds (7,200,000 and 10,800,000), which sum to the approved total of 18,000,000. [Step by step](docs/03-ARCHITECTURE.md#7-walkthrough-one-offline-punch-to-an-approved-csv)
 
-> **About these images.** All eight were captured on the Android 15 emulator on November 24–27, 2026. They show the screens as built then. The review-state filter on Timesheets (**All**, **Submitted**, **Returned**, **Approved**), the **Accept both punches** and **Exclude** controls in Clock review, and the connected sign-in buttons were added or changed later and have no new device captures. The earlier supervisor clock-review image (`docs/evidence/clock-supervisor-review.png`) shows a single **Mark reviewed** button that the current source no longer has, so it is not used here. [Evidence index](docs/RELEASE-EVIDENCE.md)
+> **About these images.** They are screenshots of the Android development build on the dedicated emulator, with fictional people and a fictional store created through TeamFlow's own API. Priya's punches, the offline delivery and the CSV export were done by tapping on the device. The shift, the task with its reassignment and completion report, and the approved week (a recorded 2-hour entry and a 3-hour offline pair that a supervisor accepted) were seeded through the same API and then opened on the device. The review-state filter on Timesheets and the connected sign-in buttons have no screenshot. How and when each image was captured is in the [release evidence](docs/RELEASE-EVIDENCE.md#december-5-2026-readme-screenshots-roster-contract-and-replay-attribution).
 
 ## Services
 
@@ -73,7 +73,7 @@ Stop in reverse order. Stop only what you started, and check the process command
 
 ## Tested first-run command sequence
 
-Run from the repository root in PowerShell with Node 24.15.0 on the path. On December 5, 2026, steps 2 to 5 were run end to end against the existing dedicated cluster, then the development database was returned to empty.
+Run from the repository root in PowerShell with Node 24.15.0 on the path. The [release evidence](docs/RELEASE-EVIDENCE.md#december-5-2026-connected-identity-and-the-offline-to-export-proof) records when this sequence was last run and what it returned.
 
 ```powershell
 npm.cmd ci
@@ -85,7 +85,7 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:5751/healthz   # {"ready":tr
 npm.cmd run bootstrap      # prints: TeamFlow setup code (15 minutes): <one-time code>
 ```
 
-The setup code worked once. A second use of the same code was refused with `INVALID_CODE`. The administrator then signed in and read `/v1/me` (role `admin`, the new business and its first location) and an empty `/v1/roster`. `npm.cmd ci` and the first-time cluster initialization were not repeated in that run, so a machine with no cluster yet needs the [onboarding steps](docs/REAL-DATA-ONBOARDING.md) as well.
+The setup code works once. A second use of the same code is refused with `INVALID_CODE`. The administrator then signs in, and `/v1/me` returns role `admin`, the new business and its first location, and `/v1/roster` is empty. A machine with no cluster yet also needs the first-time cluster initialization in the [onboarding steps](docs/REAL-DATA-ONBOARDING.md).
 
 ## What happens when the connection drops
 
@@ -116,7 +116,7 @@ In connected mode the administrator adds each person in advance, or issues a one
 | Password sign-in | **Available** | Works locally and on the signed rehearsal build. |
 | Supabase Auth sign-in with four providers | **Built and tested against a synthetic issuer. Not connected to anything real.** | No Supabase project, provider registration or real-device callback exists yet. The owner must create them. |
 | Neon PostgreSQL | **Qualification tooling built and run on local PostgreSQL. No Neon project exists.** | `tools/check-database.ts` tells the owner whether a chosen Neon database is safe to use. |
-| CommerceHub staff directory | **Proposed only** | TeamFlow does not call CommerceHub and CommerceHub has no such API. The shape is in [data contracts](docs/04-DATA-AND-API-CONTRACTS.md#connected-sign-in), for the CommerceHub owner to accept or change. |
+| CommerceHub staff directory | **Proposed only** | TeamFlow does not call CommerceHub and CommerceHub has no such API. The proposed shape and the narrow roster TeamFlow returns are in [data contracts](docs/04-DATA-AND-API-CONTRACTS.md#staff-reference-and-roster-projection), for the CommerceHub owner to accept or change. |
 | RetailFlow, StockSync, FulfillOps | **Not integrated** | They own sales, inventory and fulfillment. TeamFlow does not read them. |
 
 ## Next retail improvement
@@ -150,14 +150,16 @@ npm.cmd run typecheck
 npm.cmd run lint
 npm.cmd run format:check
 npm.cmd run check:content
-npm.cmd run coverage          # full tests with 90% line, branch and function gates
+npm.cmd test                  # every test file, one at a time, using .local/connection.env
+npm.cmd run coverage          # the same tests with 90% line, branch and function gates
 npm.cmd audit --omit=dev
 ```
 
-Tests need the dedicated PostgreSQL cluster. They create randomly named disposable databases and ephemeral loopback ports. To run only the offline-to-export proof:
+Tests need the dedicated PostgreSQL cluster. They create randomly named disposable databases and ephemeral loopback ports. To run only the offline-to-export proof, or only the check that another employee cannot record time under the first employee's keys:
 
 ```powershell
 node --env-file=.local/connection.env --test --test-concurrency=1 tests/offline-export.test.ts
+node --env-file=.local/connection.env --test --test-concurrency=1 tests/replay-attribution.test.ts
 ```
 
 To qualify a database for release (works for any PostgreSQL provider, including Neon): `node --env-file=<private release.env> tools/check-database.ts`. [Acceptance evidence](docs/06-TEST-AND-ACCEPTANCE.md) · [Requirements matrix](docs/REQUIREMENTS-TRACEABILITY.md) · [Release evidence and owner actions](docs/RELEASE-EVIDENCE.md)
@@ -168,7 +170,7 @@ To qualify a database for release (works for any PostgreSQL provider, including 
 - `server/` is the HTTP API, identity, federation, directory, timeclock, timesheets, tasks and the database check.
 - `migrations/` is the PostgreSQL schema and row policies, versions 1 to 8.
 - `tests/` holds the real-PostgreSQL suites and the Node-side device-outbox harness.
-- `tools/` holds local database, qualification and Android witness helpers. `deploy/` holds release examples and the migration 008 rollback.
+- `tools/` holds local database, qualification and Android witness helpers, including `android-screens.ts` and `android-screens.py`, which seed a fictional store and capture the README screenshots from the development build. `deploy/` holds release examples and the migration 008 rollback.
 
 [Start here](docs/00-START-HERE.md) · [Architecture](docs/03-ARCHITECTURE.md) · [Data and API](docs/04-DATA-AND-API-CONTRACTS.md) · [Current handoff](docs/10-PROGRESS-AND-HANDOFF.md)
 
