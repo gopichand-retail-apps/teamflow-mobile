@@ -72,6 +72,46 @@ Each request resolves the membership again inside its transaction, locks it, set
 
 The administrator adds a person with `POST /v1/admin/identities`, using the user ID shown for that person in the provider dashboard, or issues a link code for an existing membership. Neither route reads an email address or domain. Closing public sign-up at the issuer is an operator setting the API cannot see. `tools/check-issuer-settings.ts` reads the issuer's public `/settings` document with the publishable key and fails when new-user sign-up is open, anonymous sign-ins are on, or a provider the app offers is not enabled. It only notes (and does not fail on) an extra enabled provider, or email or phone sign-in, because TeamFlow still grants access solely through an explicit link. The check cannot prove that a provider refuses to create a new user, so the owner acceptance case is a first sign-in with an unprovisioned account for each provider, which must end at `NOT_PROVISIONED` with no data. The app shows a button only for a provider its build configured. Per-location revocation stays an operator database action. Membership revocation is `POST /v1/admin/memberships/{id}/revoke`.
 
+## Staff reference and roster projection
+
+**Staff reference.** TeamFlow gives each person in a business one reference: the membership `id`, a random UUID created when the person is enrolled or added. It is the only identifier the rest of TeamFlow uses for that person. A shift is assigned to it (`employeeId`), every clock observation and time entry belongs to it, a timesheet is submitted and approved against it, and the identity link in the table above points at it. It does not change when someone moves from a password to a provider login, because the administrator links the provider subject to the existing membership. It is never the provider's user ID, an email address or the sign-in handle. A revoked member keeps the reference as evidence and is denied.
+
+**Roster projection.** `GET /v1/roster` is the only list of people TeamFlow returns. It is a projection of the membership and grant tables, not the tables themselves: one row per person per location, with exactly six fields.
+
+```json
+{
+  "id": "<staff reference>",
+  "handle": "priya-raman",
+  "name": "Priya Raman",
+  "role": "staff",
+  "locationId": "<location id>",
+  "revoked": false
+}
+```
+
+| Reader | Rows returned |
+| --- | --- |
+| Staff | 403 `FORBIDDEN` |
+| Supervisor | Active staff at a location the supervisor is also granted, one row per shared location. No supervisors, administrators, revoked members or other locations. |
+| Administrator | Every supervisor and staff member at every granted location. `revoked` is `true` for a revoked member. |
+| Revoked reader | 401 `UNAUTHORIZED` |
+
+At most 200 rows, sorted by name. The projection holds no issuer or subject, email, provider, password or digest. It holds no hours, approvals, pay, task contents or inferred permission. A person who works at a second location the supervisor is not granted appears only at the shared one. Granting a location, or revoking a member, changes the next read. [Roster test](../tests/roster-projection.test.ts)
+
+Payroll and timesheet contents stay inside TeamFlow. A reader of the roster learns who may work where and nothing about what they worked. Hours, approvals and the CSV are served only by TeamFlow's own timesheet routes to the employee, a supervisor granted that location, and, for an approved revision, the administrator.
+
+**Proposed CommerceHub directory shape (not implemented).** TeamFlow does not call CommerceHub, and CommerceHub has no such API. If its owner publishes a directory, TeamFlow needs five facts per person, the same five the administrator supplies today to `POST /v1/admin/identities`:
+
+| TeamFlow input | Must come from the directory | Rule |
+| --- | --- | --- |
+| `subject` | The issuer's user ID for the person | Matched as (issuer, subject). Email and domain are never used. |
+| `handle` | A stable sign-in name | 3 to 40 lowercase letters, digits and hyphens |
+| `name` | Display name | 1 to 80 characters |
+| `role` | `supervisor` or `staff` | TeamFlow alone decides what each role may do |
+| `locationId` | The TeamFlow location the person may work at | The directory's own location key must map to it |
+
+TeamFlow answers with the staff reference and keeps it as its own key. The CommerceHub owner would accept or change this shape in writing, and the missing contract is which directory field supplies each row above and how its location key maps to a TeamFlow location. The enablement check is one directory record added through `POST /v1/admin/identities`, followed by an administrator `GET /v1/roster` that returns that person with the same handle, name, role and location and exactly the six fields above.
+
 ## Timeclock
 
 | Method and path | Authority | Input and output |
