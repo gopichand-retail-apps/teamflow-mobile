@@ -64,6 +64,32 @@ export const reviewItem = observation.extend({
 export const reviewQueue = z.array(reviewItem).max(30)
 export const decisionInput = z.strictObject({ reason: note })
 
+const resolution = z.discriminatedUnion("outcome", [
+  decision.extend({ outcome: z.literal("accepted"), intervalId: id, counterpartId: id }),
+  decision.extend({ outcome: z.literal("excluded"), intervalId: z.null(), counterpartId: id.nullable() }),
+])
+export const reconciledObservation = observation.extend({ decision: resolution.nullable() })
+export const reconciledClockSnapshot = clockSnapshot.extend({
+  observations: z.array(reconciledObservation).max(20),
+})
+export const reconciliationItem = reconciledObservation.extend({
+  ...reviewItem.pick({ employee: true }).shape,
+  start: reconciledObservation
+    .pick({ id: true, capturedAt: true, receivedAt: true, discrepancy: true, note: true })
+    .nullable(),
+})
+export const reconciliationQueue = z.array(reconciliationItem).max(30)
+export const resolutionInput = z.discriminatedUnion("outcome", [
+  z.strictObject({ outcome: z.literal("accepted"), reason: note }),
+  z.strictObject({ outcome: z.literal("excluded"), reason: note, includeStart: z.boolean().optional() }),
+])
+export const reconciliationReceipt = z.strictObject({
+  observations: z.array(reconciledObservation).min(1).max(2),
+})
+export type ReconciledObservation = z.infer<typeof reconciledObservation>
+export type ReconciliationItem = z.infer<typeof reconciliationItem>
+export type ResolutionInput = z.infer<typeof resolutionInput>
+
 export type Punch = z.infer<typeof observationInput>
 export type ClockReceipt = z.infer<typeof clockReceipt>
 export type ClockEntry = z.infer<typeof entry>

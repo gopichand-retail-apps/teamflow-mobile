@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Alert, View } from "react-native"
 import { ApiError } from "../../data/api"
 import { useAccess } from "../../data/session"
-import { type Observation, type Punch, note } from "../../domain/clock"
+import { type ReconciledObservation, type Punch, note } from "../../domain/clock"
 import type { Shift } from "../../domain/contracts"
 import { errorText, text } from "../../shared/content"
 import { Action, Busy, Copy, Feedback, Field, Panel, styles } from "../../shared/ui"
@@ -20,15 +20,15 @@ export function clockTime(instant: string, zone: string) {
   }).format(new Date(instant))
 }
 
-export function ObservationDetails({ item }: { item: Observation }) {
+export function ObservationDetails({ item }: { item: ReconciledObservation }) {
   return (
     <View style={styles.stack}>
       <Copy>{text(`clock.kind.${item.kind}`)}</Copy>
       <Copy>{item.location.name}</Copy>
       <Copy kind="muted">{text("clock.captured", { time: clockTime(item.capturedAt, item.location.zone) })}</Copy>
       <Copy kind="muted">{text("clock.received", { time: clockTime(item.receivedAt, item.location.zone) })}</Copy>
-      <Copy kind={item.decision ? "success" : "warning"}>
-        {text(item.decision ? "clock.reviewed" : "clock.awaiting")}
+      <Copy kind={item.decision?.outcome === "accepted" ? "success" : item.decision ? "muted" : "warning"}>
+        {text(item.decision ? `clock.resolution.${item.decision.outcome}` : "clock.awaiting")}
       </Copy>
       <Copy>{text(`clock.discrepancy.${item.discrepancy}`)}</Copy>
       {item.note && <Copy>{item.note}</Copy>}
@@ -37,7 +37,10 @@ export function ObservationDetails({ item }: { item: Observation }) {
   )
 }
 
-function waitingClockIn(pending: ReturnType<typeof useClock>["pending"], observations: Observation[] = []) {
+function waitingClockIn(
+  pending: ReturnType<typeof useClock>["pending"],
+  observations: ReconciledObservation[] = [],
+) {
   const local = pending?.filter((row) => !row.rejected) ?? []
   const resolved = new Set([
     ...observations.flatMap((row) => (row.dependsOn ? [row.dependsOn] : [])),
@@ -162,22 +165,32 @@ export function ClockCard({ next }: { next?: Shift }) {
       {pending.map(({ operationId, punch, rejected }) => (
         <View key={operationId} style={styles.stack}>
           <Copy kind={rejected ? "error" : "warning"}>
-            {rejected
-              ? errorText(rejected)
-              : text("clock.queued", {
-                  kind: text(`clock.kind.${punch.kind}`),
-                  time: clockTime(
-                    punch.capturedAt,
-                    user.locations.find((item) => item.id === punch.locationId)?.zone ?? "UTC",
-                  ),
-                })}
+            {text(rejected ? "clock.savedRecord" : "clock.queued", {
+              kind: text(`clock.kind.${punch.kind}`),
+              time: clockTime(
+                punch.capturedAt,
+                user.locations.find((item) => item.id === punch.locationId)?.zone ?? "UTC",
+              ),
+            })}
           </Copy>
           {rejected && (
-            <Action
-              kind="secondary"
-              label={text("common.dismiss")}
-              onPress={() => void clock.dismiss(operationId)}
-            />
+            <>
+              <Copy kind="error">{errorText(rejected)}</Copy>
+              <Action
+                kind="secondary"
+                label={text("clock.discardRejected")}
+                onPress={() =>
+                  Alert.alert(text("clock.discardRejected"), text("clock.rejectedDiscard"), [
+                    { text: text("common.dismiss"), style: "cancel" },
+                    {
+                      text: text("clock.discardRejected"),
+                      style: "destructive",
+                      onPress: () => void clock.dismiss(operationId),
+                    },
+                  ])
+                }
+              />
+            </>
           )}
         </View>
       ))}

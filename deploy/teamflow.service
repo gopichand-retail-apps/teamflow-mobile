@@ -1,0 +1,23 @@
+[Unit]
+Description=TeamFlow workforce API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teamflow
+Group=teamflow
+WorkingDirectory=/opt/teamflow/current
+EnvironmentFile=/etc/teamflow/runtime.env
+ExecStart=/opt/teamflow/node/bin/node server/main.ts --release
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

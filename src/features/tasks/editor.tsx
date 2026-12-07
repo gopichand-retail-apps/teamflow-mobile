@@ -6,12 +6,13 @@ import { api } from "../../data/api"
 import { useCommand } from "../../data/commands"
 import { useAccess } from "../../data/session"
 import { rosterResult } from "../../domain/contracts"
-import { newTask, priority, type Task, task, taskReceipt, taskTransition } from "../../domain/tasks"
+import { newTask, priority, type Task, taskReceipt, taskTransition } from "../../domain/tasks"
 import { resolveLocationInstant, ShiftTimeError, zonedEditValue } from "../../domain/time"
 import type { Routes } from "../../navigation"
 import { errorText, text } from "../../shared/content"
 import { Action, Busy, Copy, Feedback, Field, Page, Panel, styles } from "../../shared/ui"
 import { taskPath, useTask } from "./data"
+import { useTaskCreate } from "./create-recovery"
 
 type Props = NativeStackScreenProps<Routes, "TaskEditor">
 
@@ -40,6 +41,11 @@ function TaskForm({ existing, navigation, route }: Props & { existing?: Task }) 
   const client = useQueryClient()
   const command = useCommand(token)
   const mode = route.params.mode
+  const create = useTaskCreate(mode === "create", (id) => {
+    void client.invalidateQueries({ queryKey: ["tasks"] })
+    navigation.replace("Task", { id })
+  })
+  const working = command.working || create.working
   const reassign = mode === "reassign"
   const assign = mode !== "edit"
   const roster = useQuery({
@@ -104,13 +110,11 @@ function TaskForm({ existing, navigation, route }: Props & { existing?: Task }) 
         setInvalid(true)
         return
       }
-      const result = await command.run("/v1/tasks", task, payload.data)
-      if (!result) return
-      client.setQueryData(["task", result.id], result)
-      await client.invalidateQueries({ queryKey: ["tasks"] })
-      navigation.replace("Task", { id: result.id })
+      create.save(payload.data)
     }
   }
+  if (create.recovery) return <Page>{create.recovery}</Page>
+
   return (
     <Page>
       <Copy kind="title">{text(mode === "create" ? "task.new" : reassign ? "task.reassign" : "task.edit")}</Copy>
@@ -191,7 +195,7 @@ function TaskForm({ existing, navigation, route }: Props & { existing?: Task }) 
                 key={offset}
                 kind="secondary"
                 label={text("shift.offsetValue", { offset })}
-                disabled={command.working}
+                disabled={working}
                 onPress={() => {
                   setDue({ ...due, offset })
                   void save(offset)
@@ -201,10 +205,10 @@ function TaskForm({ existing, navigation, route }: Props & { existing?: Task }) 
           </>
         )}
         {invalid && <Copy kind="error">{text("task.invalid")}</Copy>}
-        <Feedback error={command.error} />
+        <Feedback error={command.error ?? create.error} />
         <Action
-          label={text(command.working ? "common.working" : "task.save")}
-          disabled={command.working || !location || (assign && !assigneeId)}
+          label={text(working ? "common.working" : "task.save")}
+          disabled={working || !location || (assign && !assigneeId)}
           onPress={() => void save()}
         />
       </Panel>

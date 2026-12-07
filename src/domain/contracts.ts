@@ -39,6 +39,17 @@ export const bootstrapInput = enrollInput.extend({
   businessName: displayName,
   location: locationInput,
 })
+// Connected sign-in. The issuer proves who is signing in. TeamFlow decides what that person may do.
+export const issuerSubject = z.string().regex(/^[!-~]{1,128}$/)
+export const federatedBootstrapInput = bootstrapInput.omit({ password: true })
+export const linkInput = z.strictObject({ code: enrollmentCode })
+export const identityEnrollInput = z.strictObject({
+  subject: issuerSubject,
+  handle,
+  name: displayName,
+  role: memberRole,
+  locationId: z.uuid(),
+})
 export const emptyInput = z.strictObject({})
 export const grantInput = z.strictObject({ locationId: id })
 export const inviteInput = z.strictObject({ code: enrollmentCode, role: memberRole, locationId: id })

@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto"
-import type { ClockReceipt, Discrepancy, Observation, Punch } from "../src/domain/clock.ts"
-import { dateNow, getObservation, ownEntry } from "./clock-store.ts"
+import type {
+  ClockReceipt,
+  Discrepancy,
+  Punch,
+  ReconciledObservation,
+  ResolutionInput,
+} from "../src/domain/clock.ts"
+import { dateNow, getObservation, lockTimeSubject, observationStart, ownEntry } from "./clock-store.ts"
 import { audit, type Command } from "./commands.ts"
 import type { Transaction } from "./db.ts"
-import { conflict, missing } from "./failure.ts"
+import { conflict, forbidden, missing, pgCode } from "./failure.ts"
 import type { Actor } from "./identity.ts"
+import { includeReconciledTime } from "./timesheets.ts"
 
 const minute = 60_000
 const maxAge = 7 * 24 * 60 * minute
@@ -73,23 +80,110 @@ export async function recordObservation(
   return { outcome: "awaiting_review", source: "device", observation: observation.record }
 }
 
-export async function acknowledgeObservation(
+async function acceptInterval(
   tx: Transaction,
   actor: Actor,
-  input: { current: Observation; reason: string; correlationId: string },
+  input: {
+    employeeId: string
+    start: ReconciledObservation
+    end: ReconciledObservation
+    decidedAt: Date
+    reason: string
+  },
 ) {
-  const { current, reason, correlationId } = input
+  const { employeeId, start, end, decidedAt, reason } = input
+  if (
+    Date.parse(start.capturedAt) >= Date.parse(end.capturedAt) ||
+    Date.parse(end.capturedAt) > decidedAt.getTime()
+  ) {
+    throw conflict("OBSERVATION_TIME_ORDER", "Accepted captures must be in order and in the past.")
+  }
+  const id = randomUUID()
+  try {
+    await tx.query(
+      `INSERT INTO time_entries (business_id,id,employee_id,location_id,zone,version,exception_reason,
+         started_at,start_captured_at,start_operation_id,ended_at,end_captured_at,end_operation_id)
+       VALUES ($1,$2,$3,$4,$5,2,$6,$7,$7,$8,$9,$9,$10)`,
+      [
+        actor.businessId,
+        id,
+        employeeId,
+        start.location.id,
+        start.location.zone,
+        reason,
+        start.capturedAt,
+        start.operationId,
+        end.capturedAt,
+        end.operationId,
+      ],
+    )
+  } catch (error) {
+    if (["23P01", "23505"].includes(pgCode(error))) {
+      throw conflict("OBSERVATION_OVERLAP", "This pair overlaps time already recorded for the employee.")
+    }
+    throw error
+  }
+  return id
+}
+
+export async function reconcileObservation(
+  tx: Transaction,
+  actor: Actor,
+  input: { observationId: string; employeeId: string; decision: ResolutionInput; correlationId: string },
+) {
+  const { observationId, employeeId, decision, correlationId } = input
+  if (employeeId === actor.memberId) throw forbidden()
+  await lockTimeSubject(tx, actor, employeeId)
+  const current = await getObservation(tx, actor, observationId)
+  if (!current) throw missing()
+  const end = current.record
+  if (end.decision) throw conflict("OBSERVATION_REVIEWED", "This observation has already been reviewed.")
+
+  const pair = decision.outcome === "accepted" || decision.includeStart
+  const start = pair ? await observationStart(tx, actor, current) : null
+  if (pair && (!start || start.decision)) {
+    throw conflict("OBSERVATION_PAIR_REQUIRED", "This action requires two unresolved, linked device captures.")
+  }
+
   const decidedAt = await dateNow(tx)
-  const decision = await tx.query(
-    `INSERT INTO time_observation_decisions(business_id, observation_id, reviewer_id, reason, decided_at)
-     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-    [actor.businessId, current.id, actor.memberId, reason, decidedAt],
+  const intervalId =
+    start && decision.outcome === "accepted"
+      ? await acceptInterval(tx, actor, { employeeId, start, end, decidedAt, reason: decision.reason })
+      : null
+  const observations = start ? [start, end] : [end]
+  await tx.query(
+    `INSERT INTO time_observation_resolutions
+       (business_id,observation_id,counterpart_id,reviewer_id,resolution,interval_id,reason,decided_at)
+     SELECT $1, member.id, member.counterpart, $2, $3, $4, $5, $6
+     FROM unnest($7::uuid[], $8::uuid[]) AS member(id, counterpart)`,
+    [
+      actor.businessId,
+      actor.memberId,
+      decision.outcome,
+      intervalId,
+      decision.reason,
+      decidedAt,
+      observations.map(({ id }) => id),
+      start ? [end.id, start.id] : [null],
+    ],
   )
-  if (!decision.rowCount) throw conflict("OBSERVATION_REVIEWED", "This observation has already been reviewed.")
-  await audit(tx, actor, {
-    action: "clock.observation_reviewed",
-    target: current.id,
-    correlationId,
+  await audit(tx, actor, { action: `clock.observation_${decision.outcome}`, target: end.id, correlationId })
+  if (intervalId && start) {
+    await includeReconciledTime(
+      tx,
+      actor,
+      { employeeId, locationId: start.location.id, startedAt: start.capturedAt },
+      correlationId,
+    )
+  }
+  const resolved = observations.map((observation) => {
+    const common = { reason: decision.reason, decidedAt: decidedAt.toISOString() }
+    const counterpartId = observation.id === end.id ? (start?.id ?? null) : end.id
+    const resolution =
+      intervalId && counterpartId
+        ? { ...common, outcome: "accepted" as const, intervalId, counterpartId }
+        : { ...common, outcome: "excluded" as const, intervalId: null, counterpartId }
+    return { ...observation, decision: resolution }
   })
-  return { ...current, decision: { reason, decidedAt: decidedAt.toISOString() } }
+  return { observations: resolved }
 }

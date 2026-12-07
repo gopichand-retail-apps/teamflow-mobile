@@ -254,7 +254,8 @@ test("TF-01 overlapping publications contend on separate PostgreSQL connections"
     await lock.query("BEGIN")
     await lock.query("SELECT id FROM shifts WHERE id = ANY($1::uuid[]) FOR UPDATE", [ids])
     for (const id of ids) receipts.push(boss.member.send(`/v1/shifts/${id}/publish`, { expectedRevision: 1 }))
-    const deadline = Date.now() + 1500
+    // The loop exits as soon as both writers wait on the held row locks. The bound only covers a loaded machine.
+    const deadline = Date.now() + 15_000
     let blocked = 0
     while (Date.now() < deadline && blocked < 2) {
       const pending = await db.owner.query<{ count: number }>(

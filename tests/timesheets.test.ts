@@ -1,74 +1,12 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import test, { type TestContext } from "node:test"
+import test from "node:test"
 import { digest, randomCode } from "../server/credentials.ts"
 import { sessionResult } from "../src/domain/contracts.ts"
-import { clockReceipt, observation } from "../src/domain/clock.ts"
+import { clockReceipt, reconciliationReceipt } from "../src/domain/clock.ts"
 import { csvFile, lastClosedWeek, periodList, timesheet, weekWindow } from "../src/domain/timesheets.ts"
-import {
-  addLocation,
-  apiFixture,
-  client,
-  databaseFixture,
-  decode,
-  enroll,
-  expectFailure,
-  firstBusiness,
-} from "./fixture.ts"
-
-async function fixture(t: TestContext) {
-  const db = await databaseFixture()
-  let api = await apiFixture(db.openApp())
-  t.after(async () => {
-    await api.close()
-    await db.owner.end()
-    await db.close()
-  })
-  const { admin, input, open } = await firstBusiness(db.owner, api.origin)
-  const location = (await admin.me()).locations[0]
-  assert.ok(location)
-  const staff = await enroll(admin, api.origin, "period-worker", "staff", location.id)
-  const supervisor = await enroll(admin, api.origin, "period-reviewer", "supervisor", location.id)
-  const identity = await staff.member.me()
-  async function insertEntry(startsAt: string, endsAt: string | null) {
-    const id = randomUUID()
-    await db.owner.query(
-      `INSERT INTO time_entries (business_id,id,employee_id,location_id,zone,exception_reason,version,
-        started_at,start_captured_at,start_operation_id,ended_at,end_captured_at,end_operation_id)
-        VALUES ($1,$2,$3,$4,$5,'Synthetic period witness',$6,$7,$7,$8,$9,$9,$10)`,
-      [
-        identity.business.id,
-        id,
-        identity.member.id,
-        location?.id,
-        location?.zone,
-        endsAt ? 2 : 1,
-        startsAt,
-        randomUUID(),
-        endsAt,
-        endsAt ? randomUUID() : null,
-      ],
-    )
-    return id
-  }
-  return {
-    db,
-    api,
-    admin,
-    open,
-    input,
-    staff,
-    supervisor,
-    identity,
-    location,
-    insertEntry,
-    restart: async () => {
-      await api.close()
-      api = await apiFixture(db.openApp())
-      return api.origin
-    },
-  }
-}
+import { addLocation, client, decode, enroll, expectFailure } from "./fixture.ts"
+import { periodFixture } from "./timesheet-fixture.ts"
 
 const fall = { weekStart: "2026-10-26", startsAt: "2026-11-01T03:00:00.000Z", endsAt: "2026-11-01T12:00:00.000Z" }
 const spring = {
@@ -79,7 +17,7 @@ const spring = {
 
 test("TF-03 freezes approved revisions, audits export, and reapproves independently corrected hours", async (t) => {
   const { db, api, admin, staff, supervisor, identity, location, insertEntry, restart, open, input } =
-    await fixture(t)
+    await periodFixture(t)
   const second = await enroll(admin, api.origin, "correction-reviewer", "supervisor", location.id)
   const other = await enroll(admin, api.origin, "period-peer", "staff", location.id)
   const annex = await addLocation(admin, "Other location")
@@ -242,7 +180,7 @@ test("TF-03 freezes approved revisions, audits export, and reapproves independen
 })
 
 test("TF-03 blocks unclosed, current, and unreconciled periods and preserves spring elapsed hours", async (t) => {
-  const { staff, supervisor, location, insertEntry, db } = await fixture(t)
+  const { staff, supervisor, location, insertEntry, db } = await periodFixture(t)
   const path = "/v1/timesheets"
   const input = { locationId: location.id, weekStart: spring.weekStart, expectedRevision: 0 }
   expectFailure(await staff.member.send(path, { ...input, weekStart: "2026-02-30" }), 400, "INVALID_INPUT")
@@ -270,8 +208,14 @@ test("TF-03 blocks unclosed, current, and unreconciled periods and preserves spr
   )
   assert.equal(capture.outcome, "awaiting_review")
   expectFailure(await staff.member.send(path, input), 409, "PERIOD_OBSERVATIONS")
-  const acknowledge = `/v1/observations/${capture.observation.id}/decision`
-  decode(observation, await supervisor.member.send(acknowledge, { reason: "Examined synthetic receipt" }))
+  const reconcile = `/v1/observations/${capture.observation.id}/reconcile`
+  decode(
+    reconciliationReceipt,
+    await supervisor.member.send(reconcile, {
+      outcome: "excluded",
+      reason: "Examined synthetic receipt",
+    }),
+  )
   const submitted = decode(timesheet, await staff.member.send(path, input))
   assert.equal(submitted.totalMs, 7 * 3600000)
   const review = `${path}/${submitted.id}/review`
@@ -300,8 +244,9 @@ test("TF-03 blocks unclosed, current, and unreconciled periods and preserves spr
   )
   assert.equal(returned.state, "returned")
   decode(
-    observation,
-    await supervisor.member.send(`/v1/observations/${lateCapture.observation.id}/decision`, {
+    reconciliationReceipt,
+    await supervisor.member.send(`/v1/observations/${lateCapture.observation.id}/reconcile`, {
+      outcome: "excluded",
       reason: "Reconciled observation",
     }),
   )

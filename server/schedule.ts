@@ -54,15 +54,17 @@ const projection = `s.id, r.revision, r.status, r.starts_at AS "startsAt", r.end
     'endsAt', to_char(p.ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
   ) END AS previous`
 
-const visibleJoin = `FROM shifts s
+const scopedShiftJoin = (revision: string) => `FROM shifts s
   JOIN locations l ON (l.business_id, l.id) = (s.business_id, s.location_id)
   JOIN memberships m ON (m.business_id, m.id) = (s.business_id, s.employee_id)
   JOIN shift_revisions r ON (r.business_id, r.shift_id, r.revision) =
-    (s.business_id, s.id, CASE WHEN $3 = 'staff' THEN s.visible_revision ELSE s.current_revision END)
+    (s.business_id, s.id, ${revision})
   LEFT JOIN shift_revisions p ON (p.business_id, p.shift_id, p.revision) = (s.business_id, s.id, r.previous_visible)
   WHERE s.business_id = $1 AND ($3 <> 'staff' OR s.employee_id = $2)
     AND EXISTS (SELECT 1 FROM location_grants g WHERE
       (g.business_id, g.location_id, g.member_id) = (s.business_id, s.location_id, $2))`
+const agendaJoin = scopedShiftJoin("CASE WHEN $3 = 'staff' THEN s.visible_revision ELSE s.current_revision END")
+const publishedJoin = scopedShiftJoin("s.visible_revision")
 
 function view(row: ShiftRow): Shift {
   return { ...row, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }
@@ -81,7 +83,7 @@ export async function listShifts(tx: Transaction, actor: Actor, query: z.infer<t
     throw new HttpFailure(400, "INVALID_CURSOR", "Refresh the schedule to start a new page.")
   }
   const { rows } = await tx.query<ShiftRow>(
-    `SELECT ${projection} ${visibleJoin}
+    `SELECT ${projection} ${agendaJoin}
       AND r.starts_at < $5 AND r.ends_at > $4
       AND ($6::timestamptz IS NULL OR (r.starts_at, s.id) > ($6, $7::uuid))
       ORDER BY r.starts_at, s.id LIMIT $8`,
@@ -92,9 +94,22 @@ export async function listShifts(tx: Transaction, actor: Actor, query: z.infer<t
   return { shifts, nextCursor: rows.length > pageSize && last ? `${last.startsAt}~${last.id}` : null }
 }
 
+export async function nextShift(tx: Transaction, actor: Actor, now = new Date()) {
+  if (actor.role === "admin") throw forbidden()
+  // Compare actual instants and keep Today's 14 local calendar days for each candidate store.
+  const { rows } = await tx.query<ShiftRow>(
+    `SELECT ${projection} ${publishedJoin}
+       AND r.status = 'published' AND s.published_end > $4::timestamptz
+       AND s.published_start < (($4::timestamptz AT TIME ZONE s.zone)::date + 14)::timestamp AT TIME ZONE s.zone
+       ORDER BY s.published_start, s.id LIMIT 1`,
+    [actor.businessId, actor.memberId, actor.role, now],
+  )
+  return rows[0] ? view(rows[0]) : null
+}
+
 export async function readShift(tx: Transaction, actor: Actor, id: string) {
   if (actor.role === "admin") throw forbidden()
-  const { rows } = await tx.query<ShiftRow>(`SELECT ${projection} ${visibleJoin} AND s.id = $4`, [
+  const { rows } = await tx.query<ShiftRow>(`SELECT ${projection} ${agendaJoin} AND s.id = $4`, [
     actor.businessId,
     actor.memberId,
     actor.role,

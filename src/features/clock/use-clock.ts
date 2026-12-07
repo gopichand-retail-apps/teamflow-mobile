@@ -5,7 +5,7 @@ import { api, ApiError } from "../../data/api"
 import { clockScope, enqueuePunch, queuedPunches, settlePunch } from "../../data/clock-outbox"
 import { flushClock } from "../../data/clock-sync"
 import { useAccess } from "../../data/session"
-import { clockSnapshot, type Punch } from "../../domain/clock"
+import { reconciledClockSnapshot, type Punch } from "../../domain/clock"
 
 export function useClock() {
   const { user, token } = useAccess()
@@ -27,7 +27,7 @@ export function useClock() {
   })
   const snapshot = useQuery({
     queryKey: ["clock", "snapshot"],
-    queryFn: ({ signal }) => api("/v1/clock", clockSnapshot, { token, signal }),
+    queryFn: ({ signal }) => api("/v1/clock/reconciled", reconciledClockSnapshot, { token, signal }),
   })
 
   const reload = local.refetch

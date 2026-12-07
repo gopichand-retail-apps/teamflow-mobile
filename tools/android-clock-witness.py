@@ -9,8 +9,28 @@ from PIL import Image
 ui = runpy.run_path(str(Path(__file__).with_name("android-witness.py")))
 device, launch, nodes = (ui[name] for name in ("device", "launch", "nodes"))
 find, tap, enter = (ui[name] for name in ("find", "tap", "enter"))
-login, sign_out, screenshot = (ui[name] for name in ("login", "sign_out", "screenshot"))
+center, sign_out, screenshot = (ui[name] for name in ("center", "sign_out", "screenshot"))
 package = ui["package"]
+
+
+def login(account):
+    business = os.environ["TEAMFLOW_WITNESS_BUSINESS"]
+    for index in range(3):
+        target = find("Business handle", kind="EditText")
+        device("shell", "input", "tap", *center(target))
+        device("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        for part in (business,) if index == 0 else (business[:2], business[2:]):
+            device("shell", "input", "text", part)
+        device("shell", "input", "keyevent", "111")
+        try:
+            find(business, kind="EditText", timeout=5)
+            break
+        except AssertionError:
+            if index == 2:
+                raise
+    enter("Account handle", account)
+    enter("Password", os.environ["TEAMFLOW_WITNESS_PASSWORD"])
+    tap("Sign in", scroll=True)
 
 
 def wait_for_captures(total):
@@ -110,9 +130,11 @@ def supervise():
     find("Fixture clock-worker")
     screenshot("clock-supervisor-review.png")
     enter("Review reason", "Synthetic%sobservation%schecked")
-    tap("Mark reviewed", scroll=True)
-    find("Fixture clock-worker")
-    print("Android: a separate supervisor reviewed the observation.", flush=True)
+    tap("Accept both punches", scroll=True)
+    find("Record the time between these two device captures?")
+    tap("Confirm")
+    find("No observations are waiting for review.")
+    print("Android: a separate supervisor accepted the linked pair.", flush=True)
 
 
 def run():
